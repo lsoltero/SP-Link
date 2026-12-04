@@ -1,5 +1,9 @@
 <template>
-  <div class="h-full">
+  <div class="h-full relative">
+    <div v-if="dropHover"
+         class="absolute inset-0 z-40 m-2 flex items-center justify-center rounded-lg border-4 border-dashed border-blue-500 bg-blue-100 bg-opacity-75 pointer-events-none">
+      <p class="text-xl text-blue-800">Drop to send to {{ folderName }}</p>
+    </div>
     <div class="border-b py-2 px-2 header flex">
       <ol class="flex">
         <li v-for="(part, i) in parts" :key="i" class="" :class="{active: i === parts.length - 1}">
@@ -62,6 +66,34 @@ export default class FileBrowser extends Vue {
   updateIndex = 0;
   selected: FileInfo[] = [];
   files!: FileInfo[] | null;
+
+  dropHover = false;
+  stopFileDrop?: () => void;
+  destroyed_ = false;
+
+  // Files dragged onto the window from the computer go to the folder shown.
+  async mounted() {
+    if (!this.$devices.listenFileDrop) return;
+    const stop = await this.$devices.listenFileDrop({
+      hover: () => this.dropHover = true,
+      cancel: () => this.dropHover = false,
+      drop: paths => {
+        this.dropHover = false;
+        this.$devices.uploadPaths?.(this.dev, this.path, paths);
+      },
+    });
+    if (this.destroyed_) stop();
+    else this.stopFileDrop = stop;
+  }
+
+  beforeDestroy() {
+    this.destroyed_ = true;
+    this.stopFileDrop?.();
+  }
+
+  get folderName() {
+    return this.parts[this.parts.length - 1] || 'Home';
+  }
 
   @Watch('path')
   onPathChange() {

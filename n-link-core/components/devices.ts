@@ -39,6 +39,9 @@ export type Cmd = { id: number } & PartialCmd;
 // error: shown to the user, e.g. when the calculator stops answering.
 export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string };
 
+// Files dragged from the computer onto the window (desktop): their paths.
+export type FileDropHandlers = { hover(paths: string[]): void; drop(paths: string[]): void; cancel(): void };
+
 export interface GenericDevices {
     devices: Record<string, Device>;
     enumerating: boolean;
@@ -54,6 +57,11 @@ export interface GenericDevices {
     update(dev: string): Promise<void>;
     listDir(dev: DevId | string, path: string): Promise<FileInfo[]>;
     uploadFiles(dev: DevId | string, path: string, files: File[]): Promise<void>;
+    // Optional, desktop only: files dropped onto the window from the computer. Resolves to a
+    // function that stops listening.
+    listenFileDrop?(handlers: FileDropHandlers): Promise<() => void>;
+    // Optional, desktop only: queue uploads of files on the computer, by path.
+    uploadPaths?(dev: DevId | string, path: string, srcs: string[]): Promise<void>;
     promptUploadFiles(dev: DevId | string, path: string): Promise<void>;
     uploadOs(dev: DevId | string, filter: string): Promise<void>;
     uploadOsFile(dev: DevId | string, file: File): Promise<void>;

@@ -2,7 +2,7 @@ import {invoke} from '@tauri-apps/api/tauri';
 import {listen} from '@tauri-apps/api/event';
 import {open as openDialog} from '@tauri-apps/api/dialog';
 import {Component, Vue} from 'vue-property-decorator';
-import type {GenericDevices} from 'n-link-core/components/devices';
+import type {FileDropHandlers, GenericDevices} from 'n-link-core/components/devices';
 
 
 export type DevId = { address: number; busNumber: number };
@@ -249,6 +249,24 @@ class Devices extends Vue implements GenericDevices {
         if (typeof dev !== 'string') dev = devToString(dev);
         const files = await openDialog({filters:[{extensions:['tns'], name:'TNS files'}], multiple: true});
         for (const src of files) {
+            this.addToQueue(dev, {action: 'upload', path, src});
+        }
+    }
+
+    // Tauri turns files dropped onto the window into these events (fileDropEnabled is on by
+    // default); the page gets no HTML drop events for them.
+    async listenFileDrop(handlers: FileDropHandlers) {
+        const stops = await Promise.all([
+            listen('tauri://file-drop-hover', e => handlers.hover(e.payload as string[])),
+            listen('tauri://file-drop', e => handlers.drop(e.payload as string[])),
+            listen('tauri://file-drop-cancelled', () => handlers.cancel()),
+        ]);
+        return () => stops.forEach(stop => stop());
+    }
+
+    async uploadPaths(dev: DevId | string, path: string, srcs: string[]) {
+        if (typeof dev !== 'string') dev = devToString(dev);
+        for (const src of srcs) {
             this.addToQueue(dev, {action: 'upload', path, src});
         }
     }
