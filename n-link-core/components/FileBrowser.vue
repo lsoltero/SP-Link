@@ -13,6 +13,7 @@
       <ol class="flex">
         <li v-for="(part, i) in parts" :key="i" class="" :class="{active: i === parts.length - 1}">
           <span class="inline-block cursor-pointer bg-gray-200 px-4 py-1 rounded-full"
+                :data-drop-folder="parts.slice(0, i + 1).join('/')"
                 @click="goToIndex(i)">{{ part || 'Home' }}</span>
           <img v-if="i < parts.length - 1" class="inline img-fix" src="~feather-icons/dist/icons/chevron-right.svg"/>
         </li>
@@ -23,6 +24,7 @@
     <div class="h-full flex w-full body">
       <div class="overflow-auto h-full py-4 flex-grow">
         <file-view v-if="!loading && files" :files="files" :show-hidden="showHidden" @nav="path = $event"
+                   @move="moveFiles"
                    @select="selected = $event"/>
         <div v-else-if="loading" class="flex items-center justify-center h-full">
           <div class="lds-dual-ring"/>
@@ -113,6 +115,14 @@ export default class FileBrowser extends Vue {
         `Skipped ${n} item${n === 1 ? '' : 's'} that ${n === 1 ? "isn't a TI-Nspire document" : "aren't TI-Nspire documents"} (.tns): ${names}`;
     window.clearTimeout(this.dropNoteTimer);
     this.dropNoteTimer = window.setTimeout(() => this.dropNote = '', 10000);
+  }
+
+  // Items dragged onto a folder or breadcrumb in the file view (M11).
+  moveFiles({files, dest}: { files: FileInfo[]; dest: string }) {
+    for (const file of files) {
+      const name = file.path.split('/').pop() as string;
+      this.$devices.move(this.dev, file.path, `${dest}/${name}`);
+    }
   }
 
   get folderName() {
