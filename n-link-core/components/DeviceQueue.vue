@@ -1,5 +1,7 @@
 <template>
   <div>
+    <progress-dialog v-if="transfer" :title="transfer.title" :percent="transfer.percent"
+                     :detail="transfer.detail" :note="transfer.note" :warning="transfer.warning"/>
     <el-popover width="300" popper-class="focus:outline-none">
       <div>
         <div v-if="!queue.length">
@@ -35,10 +37,19 @@
 </template>
 
 <script lang="ts">
-import {Component, Prop, Vue} from 'vue-property-decorator';
+import {Component, Prop, Vue, Watch} from 'vue-property-decorator';
 import ElPopover from 'element-ui/packages/popover/src/main.vue';
 import 'element-ui/lib/theme-chalk/popover.css';
-import type {Device} from "./devices";
+import type {Cmd, Device} from "./devices";
+import ProgressDialog from './ProgressDialog.vue';
+import fileSize from 'filesize';
+
+// No progress for this long during a transfer: say the calculator may have stopped answering.
+const STALL_MS = 30000;
+
+function isTransfer(cmd?: Cmd) {
+  return !!cmd && (cmd.action === 'download' || cmd.action === 'upload' || cmd.action === 'uploadOs');
+}
 
 function getCoordinatesForPercent(percent: number) {
   const x = Math.cos(2 * Math.PI * percent);
@@ -51,9 +62,50 @@ function trimPath(path: string) {
   return path.split(/[\\/]/).pop() as string;
 }
 
-@Component({components: {ElPopover}})
+@Component({components: {ElPopover, ProgressDialog}})
 export default class FileView extends Vue {
   @Prop({type: Object, required: true}) private device!: Device;
+  now = Date.now();
+  lastChange = Date.now();
+  timer?: number;
+
+  mounted() {
+    this.timer = window.setInterval(() => this.now = Date.now(), 1000);
+  }
+
+  beforeDestroy() {
+    window.clearInterval(this.timer);
+  }
+
+  // Any progress, or the next item starting, counts as the calculator still answering.
+  @Watch('device.progress', {deep: true})
+  @Watch('currentId')
+  onActivity() {
+    this.lastChange = Date.now();
+  }
+
+  get currentId() {
+    return this.device.queue?.[0]?.id;
+  }
+
+  // The blocking popup shown while a file or OS is being transferred (M3).
+  get transfer() {
+    const cmd = this.device.queue?.[0];
+    if (!this.device.running || !cmd || !isTransfer(cmd)) return null;
+    const p = this.device.progress && this.device.progress.total > 0 ? this.device.progress : null;
+    const percent = p ? (1 - p.remaining / p.total) * 100 : null;
+    let title = '';
+    if (cmd.action === 'download') title = `Downloading ${trimPath(cmd.path[0])}`;
+    else if (cmd.action === 'upload') title = `Uploading ${'src' in cmd ? trimPath(cmd.src) : cmd.file.name}`;
+    else title = 'Sending the new OS to the calculator';
+    const detail = p ? `${fileSize(p.total - p.remaining, {round: 1})} of ${fileSize(p.total, {round: 1})}` : 'Starting…';
+    const more = (this.device.queue || []).slice(1).filter(isTransfer).length;
+    let note = more ? `${more} more file${more === 1 ? '' : 's'} after this one.` : '';
+    if (cmd.action === 'uploadOs') note = 'Do not unplug the calculator until it has restarted.';
+    const warning = this.now - this.lastChange > STALL_MS
+        ? 'No progress for 30 seconds. If it stays stuck, unplug the calculator and plug it back in.' : '';
+    return {title, percent, detail, note, warning};
+  }
 
   get pathData() {
     const {progress, queue} = this.device;
