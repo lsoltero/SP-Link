@@ -39,6 +39,7 @@ import DeviceQueue from "./DeviceQueue.vue";
       async get(this: FileBrowser) {
         try {
           this.updateIndex;
+          this.listVersion;
           return (await this.$devices.listDir(this.dev, this.path)).map(file => ({
             ...file,
             path: `${this.path}/${file.path}`
@@ -64,6 +65,16 @@ export default class FileBrowser extends Vue {
 
   @Watch('path')
   onPathChange() {
+    this.selected = [];
+  }
+
+  // Bumped by Refresh: the listing is re-read, so the old selection may be stale.
+  get listVersion() {
+    return this.$devices.devices[this.dev]?.listVersion || 0;
+  }
+
+  @Watch('listVersion')
+  onListVersionChange() {
     this.selected = [];
   }
 

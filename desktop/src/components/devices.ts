@@ -52,7 +52,7 @@ export type PartialCmd = { action: 'download'; path: [string, number]; dest: str
 
 export type Cmd = { id: number } & PartialCmd;
 
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean };
+export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number };
 
 async function downloadFile(dev: DevId | string, path: [string, number], dest: string) {
     if (typeof dev === 'string') dev = stringToDev(dev);
@@ -202,6 +202,10 @@ class Devices extends Vue implements GenericDevices {
         } finally {
             this.enumerating = false;
         }
+    }
+
+    async rescan() {
+        await this.enumerate();
     }
 
     async open(dev: DevId | string) {

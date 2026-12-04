@@ -59,12 +59,20 @@ export default class FileView extends Vue {
     return `${version.major}.${version.minor}.${version.patch}.${version.build}`;
   }
 
+  // Refresh everything, not only this panel: re-scan USB (drops a calculator that
+  // was unplugged), re-read the device info, then have the file browser re-list
+  // the folder it is showing.
   async refresh() {
     this.refreshing = true;
     try {
-      await this.$devices.update(this.dev);
+      await this.$devices.rescan?.();
+      const device = this.$devices.devices[this.dev];
+      if (device) {
+        await this.$devices.update(this.dev);
+        this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
+      }
     } catch (e) {
-      /* */
+      console.error(e);
     }
     this.refreshing = false;
   }
