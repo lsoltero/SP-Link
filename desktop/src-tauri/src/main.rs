@@ -156,6 +156,64 @@ fn get_open_dev(
   }
 }
 
+/// How long a quick command (list, delete, rename, info...) may wait for the calculator.
+/// Transfers have no limit: they can take minutes and report progress instead.
+pub const QUICK_TIMEOUT: Duration = Duration::from_secs(20);
+pub const NOT_RESPONDING: &str =
+  "The calculator is not responding. Unplug it and plug it back in.";
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DeviceError {
+  #[serde(flatten)]
+  dev: DevId,
+  message: String,
+}
+
+/// Run calculator I/O on its own thread, so a calculator that stops answering never freezes
+/// the window (sync commands run on the window's main thread). libnspire can wait minutes for
+/// a CX II that has stopped answering; with a timeout we stop waiting, tell the window
+/// ("deviceError"), and leave the I/O thread to finish when the calculator answers or is
+/// unplugged. Later commands for that calculator wait on its lock and time out the same way.
+pub fn run_io<T: Send + 'static, R: Runtime>(
+  window: &Window<R>,
+  dev: DevId,
+  timeout: Option<Duration>,
+  io: impl FnOnce() -> Result<T, SerializedError> + Send + 'static,
+) -> Result<T, SerializedError> {
+  let (tx, rx) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    let _ = tx.send(io());
+  });
+  let res = match timeout {
+    Some(t) => rx.recv_timeout(t).map_err(|e| match e {
+      std::sync::mpsc::RecvTimeoutError::Timeout => true,
+      std::sync::mpsc::RecvTimeoutError::Disconnected => false,
+    }),
+    None => rx.recv().map_err(|_| false),
+  };
+  match res {
+    Ok(r) => r,
+    Err(timed_out) => {
+      let message = if timed_out {
+        NOT_RESPONDING.to_string()
+      } else {
+        "Internal error: the calculator I/O thread stopped".to_string()
+      };
+      if let Err(msg) = window.emit(
+        "deviceError",
+        DeviceError {
+          dev,
+          message: message.clone(),
+        },
+      ) {
+        eprintln!("{}", msg);
+      }
+      Err(SerializedError(message))
+    }
+  }
+}
+
 #[derive(Serialize)]
 pub struct SerializedError(String);
 
@@ -180,8 +238,25 @@ mod invoked {
 
   use super::DEVICES;
 
-  #[tauri::command]
-  pub fn open_device(bus_number: u8, address: u8) -> Result<impl Serialize, SerializedError> {
+  #[tauri::command(async)]
+  pub fn open_device<R: Runtime>(
+    bus_number: u8,
+    address: u8,
+    window: Window<R>,
+  ) -> Result<impl Serialize, SerializedError> {
+    let dev = DevId {
+      bus_number,
+      address,
+    };
+    crate::run_io(&window, dev, Some(crate::QUICK_TIMEOUT), move || {
+      open_device_io(bus_number, address)
+    })
+  }
+
+  fn open_device_io(
+    bus_number: u8,
+    address: u8,
+  ) -> Result<libnspire::info::Info, SerializedError> {
     let device = if let Some(dev) = DEVICES.read().unwrap().get(&(bus_number, address)) {
       if !matches!(dev.state, DeviceState::Closed) {
         return Err("Already open".into());
@@ -212,7 +287,7 @@ mod invoked {
     Ok(())
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn update_device<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -222,13 +297,16 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    let info = err_wrap(handle.info(), dev, &window)?;
-    Ok(info)
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      let info = err_wrap(handle.info(), dev, &window)?;
+      Ok(info)
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn list_dir<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -239,24 +317,27 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    let dir = err_wrap(handle.list_dir(&path), dev, &window)?;
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      let dir = err_wrap(handle.list_dir(&path), dev, &window)?;
 
-    Ok(
-      dir
-        .iter()
-        .map(|file| FileInfo {
-          path: file.name().to_string_lossy().to_string(),
-          is_dir: file.entry_type() == EntryType::Directory,
-          date: file.date(),
-          size: file.size(),
-        })
-        .collect::<Vec<_>>(),
-    )
+      Ok(
+        dir
+          .iter()
+          .map(|file| FileInfo {
+            path: file.name().to_string_lossy().to_string(),
+            is_dir: file.entry_type() == EntryType::Directory,
+            date: file.date(),
+            size: file.size(),
+          })
+          .collect::<Vec<_>>(),
+      )
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn download_file<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -268,27 +349,30 @@ mod invoked {
       bus_number,
       address,
     };
-    let (file, size) = path;
-    let dest = PathBuf::from(dest);
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    let mut buf = vec![0; size as usize];
-    err_wrap(
-      handle.read_file(
-        &file,
-        &mut buf,
-        &mut progress_sender(&window, dev, size as usize),
-      ),
-      dev,
-      &window,
-    )?;
-    if let Some(name) = file.split('/').last() {
-      File::create(dest.join(name))?.write_all(&buf)?;
-    }
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+      let (file, size) = path;
+      let dest = PathBuf::from(dest);
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      let mut buf = vec![0; size as usize];
+      err_wrap(
+        handle.read_file(
+          &file,
+          &mut buf,
+          &mut progress_sender(&window, dev, size as usize),
+        ),
+        dev,
+        &window,
+      )?;
+      if let Some(name) = file.split('/').last() {
+        File::create(dest.join(name))?.write_all(&buf)?;
+      }
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn upload_file<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -300,29 +384,32 @@ mod invoked {
       bus_number,
       address,
     };
-    let file = PathBuf::from(src);
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    let mut buf = vec![];
-    File::open(&file)?.read_to_end(&mut buf)?;
-    let name = file
-      .file_name()
-      .ok_or_else(|| anyhow::anyhow!("Failed to get file name"))?
-      .to_string_lossy()
-      .to_string();
-    err_wrap(
-      handle.write_file(
-        &format!("{}/{}", path, name),
-        &buf,
-        &mut progress_sender(&window, dev, buf.len()),
-      ),
-      dev,
-      &window,
-    )?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+      let file = PathBuf::from(src);
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      let mut buf = vec![];
+      File::open(&file)?.read_to_end(&mut buf)?;
+      let name = file
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("Failed to get file name"))?
+        .to_string_lossy()
+        .to_string();
+      err_wrap(
+        handle.write_file(
+          &format!("{}/{}", path, name),
+          &buf,
+          &mut progress_sender(&window, dev, buf.len()),
+        ),
+        dev,
+        &window,
+      )?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn upload_os<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -333,19 +420,22 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    let mut buf = vec![];
-    File::open(&src)?.read_to_end(&mut buf)?;
-    err_wrap(
-      handle.send_os(&buf, &mut progress_sender(&window, dev, buf.len())),
-      dev,
-      &window,
-    )?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      let mut buf = vec![];
+      File::open(&src)?.read_to_end(&mut buf)?;
+      err_wrap(
+        handle.send_os(&buf, &mut progress_sender(&window, dev, buf.len())),
+        dev,
+        &window,
+      )?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn delete_file<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -356,13 +446,16 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    err_wrap(handle.delete_file(&path), dev, &window)?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      err_wrap(handle.delete_file(&path), dev, &window)?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn delete_dir<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -373,13 +466,16 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    err_wrap(handle.delete_dir(&path), dev, &window)?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      err_wrap(handle.delete_dir(&path), dev, &window)?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn create_nspire_dir<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -390,13 +486,16 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    err_wrap(handle.create_dir(&path), dev, &window)?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      err_wrap(handle.create_dir(&path), dev, &window)?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn move_file<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -408,13 +507,16 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    err_wrap(handle.move_file(&src, &dest), dev, &window)?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      err_wrap(handle.move_file(&src, &dest), dev, &window)?;
+      Ok(())
+    })
   }
 
-  #[tauri::command]
+  #[tauri::command(async)]
   pub fn copy<R: Runtime>(
     bus_number: u8,
     address: u8,
@@ -426,10 +528,13 @@ mod invoked {
       bus_number,
       address,
     };
-    let handle = get_open_dev(&dev)?;
-    let handle = handle.lock().unwrap();
-    err_wrap(handle.copy_file(&src, &dest), dev, &window)?;
-    Ok(())
+    let win = window.clone();
+    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+      let handle = get_open_dev(&dev)?;
+      let handle = handle.lock().unwrap();
+      err_wrap(handle.copy_file(&src, &dest), dev, &window)?;
+      Ok(())
+    })
   }
 }
 

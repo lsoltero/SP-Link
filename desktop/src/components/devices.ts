@@ -52,7 +52,7 @@ export type PartialCmd = { action: 'download'; path: [string, number]; dest: str
 
 export type Cmd = { id: number } & PartialCmd;
 
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number };
+export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string };
 
 async function downloadFile(dev: DevId | string, path: [string, number], dest: string) {
     if (typeof dev === 'string') dev = stringToDev(dev);
@@ -133,6 +133,16 @@ class Devices extends Vue implements GenericDevices {
         });
         listen('removeDevice', dev => {
             this.$delete(this.devices, devToString(dev.payload as DevId));
+        });
+        // The calculator stopped answering: show it, and drop the operations still waiting
+        // (each would only time out too). The one running ends when the calculator answers
+        // or is unplugged.
+        listen('deviceError', dev => {
+            const payload = dev.payload as { message: string } & DevId;
+            const device = this.devices[devToString(payload)];
+            if (!device) return;
+            this.$set(device, 'error', payload.message);
+            if (device.queue) device.queue.splice(1);
         });
         listen('progress', dev => {
             const payload = dev.payload as Progress & DevId;
@@ -225,7 +235,10 @@ class Devices extends Vue implements GenericDevices {
     async update(dev: DevId | string) {
         if (typeof dev === 'string') dev = stringToDev(dev);
         const info = await invoke('update_device', {...dev});
-        this.$set(this.devices[devToString(dev)], 'info', info);
+        const device = this.devices[devToString(dev)];
+        this.$set(device, 'info', info);
+        // It answered, so any "not responding" error is over.
+        if (device.error) this.$delete(device, 'error');
     }
 
     async listDir(dev: DevId | string, path: string) {

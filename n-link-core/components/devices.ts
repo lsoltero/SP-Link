@@ -36,7 +36,8 @@ export type PartialCmd = { action: 'download'; path: [string, number]; dest?: st
 export type Cmd = { id: number } & PartialCmd;
 
 // listVersion: bumped to make the file browser re-list the folder it shows.
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number };
+// error: shown to the user, e.g. when the calculator stops answering.
+export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string };
 
 export interface GenericDevices {
     devices: Record<string, Device>;

@@ -1,5 +1,6 @@
 <template>
   <div>
+    <div v-if="error" class="mb-4 p-3 rounded bg-red-100 text-red-800 text-sm select-text">{{ error }}</div>
     <h2 class="text-center text-xl select-text">{{ info.name }}</h2>
     <h3 class="text-center select-text">OS {{ formatVersion(info.version) }}</h3>
     <h3 class="text-center text-xs select-text">{{ info.id }}</h3>
@@ -50,6 +51,10 @@ export default class FileView extends Vue {
   @Prop({type: String, required: true}) private dev!: string;
   @Prop({type: Boolean, default: false}) private nativeUpload!: boolean;
   refreshing = false;
+
+  get error() {
+    return this.$devices.devices[this.dev]?.error;
+  }
 
   formatSize(size: number) {
     return fileSize(size, {round: 1});
