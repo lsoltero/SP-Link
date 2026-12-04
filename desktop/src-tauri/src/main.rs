@@ -52,7 +52,20 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
         Ok(dev) => {
           let name = (dev.1).name.clone();
           let needs_drivers = (dev.1).needs_drivers;
-          DEVICES.write().unwrap().insert(dev.0, dev.1);
+          // A calculator arriving at an address we still hold means the old one was
+          // unplugged without a LEFT event (see watch_open_devices): drop it first.
+          let replaced = DEVICES.write().unwrap().insert(dev.0, dev.1).is_some();
+          if replaced {
+            if let Err(msg) = handle.emit(
+              "removeDevice",
+              DevId {
+                bus_number: (dev.0).0,
+                address: (dev.0).1,
+              },
+            ) {
+              eprintln!("{}", msg);
+            };
+          }
           if let Err(msg) = handle.emit(
             "addDevice",
             AddDevice {
@@ -210,6 +223,65 @@ pub fn run_io<T: Send + 'static, R: Runtime>(
         eprintln!("{}", msg);
       }
       Err(SerializedError(message))
+    }
+  }
+}
+
+/// Notice when an open calculator is unplugged. On macOS (libusb 1.0.23), once libnspire has
+/// reset a device while opening it, its unplug produces no hotplug LEFT event and it stays in
+/// libusb's device list. A standard USB GET_STATUS request on endpoint 0 (answered by the
+/// calculator's USB hardware, not its software) fails with NoDevice once it is gone, so check
+/// each open calculator once a second through a second, idle handle.
+fn watch_open_devices<R: Runtime>(window: Window<R>) {
+  let mut probes: HashMap<(u8, u8), rusb::DeviceHandle<GlobalContext>> = HashMap::new();
+  loop {
+    std::thread::sleep(Duration::from_secs(1));
+    let open: Vec<((u8, u8), Arc<rusb::Device<GlobalContext>>)> = DEVICES
+      .read()
+      .unwrap()
+      .iter()
+      .filter(|(_, d)| matches!(d.state, DeviceState::Open(..)))
+      .map(|(k, d)| (*k, d.device.clone()))
+      .collect();
+    probes.retain(|k, _| open.iter().any(|(o, _)| o == k));
+    for (key, device) in open {
+      if !probes.contains_key(&key) {
+        match device.open() {
+          Ok(h) => {
+            probes.insert(key, h);
+          }
+          Err(rusb::Error::NoDevice) => {}
+          Err(_) => continue,
+        }
+      }
+      let gone = match probes.get(&key) {
+        Some(h) => {
+          let mut status = [0u8; 2];
+          matches!(
+            h.read_control(0x80, 0x00, 0, 0, &mut status, Duration::from_millis(200)),
+            Err(rusb::Error::NoDevice)
+          )
+        }
+        None => true,
+      };
+      if gone {
+        probes.remove(&key);
+        let mut devices = DEVICES.write().unwrap();
+        // Only if it is still the same device (a new one may have taken the address).
+        if devices.get(&key).map_or(false, |d| Arc::ptr_eq(&d.device, &device)) {
+          devices.remove(&key);
+          drop(devices);
+          if let Err(msg) = window.emit(
+            "removeDevice",
+            DevId {
+              bus_number: key.0,
+              address: key.1,
+            },
+          ) {
+            eprintln!("{}", msg);
+          }
+        }
+      }
     }
   }
 }
@@ -546,6 +618,8 @@ fn main() {
   tauri::Builder::default()
     .on_page_load(move |window, _p| {
       if !has_registered_callback.swap(true, Ordering::SeqCst) {
+        let watcher_window = window.clone();
+        std::thread::spawn(move || watch_open_devices(watcher_window));
         if rusb::has_hotplug() {
           if let Err(msg) = GlobalContext::default().register_callback(
             Some(VID),
