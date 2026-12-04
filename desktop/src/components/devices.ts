@@ -154,6 +154,8 @@ class Devices extends Vue implements GenericDevices {
             const cmd = device.queue[0];
             if (!cmd) {
                 device.running = false;
+                // The queue is done: re-list the folder shown, once for the whole batch.
+                this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
                 return;
             }
             try {
