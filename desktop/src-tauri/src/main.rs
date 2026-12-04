@@ -639,6 +639,7 @@ fn main() {
     })
     .invoke_handler(tauri::generate_handler![
       cmd::enumerate,
+      cmd::plan_drop,
       invoked::open_device,
       invoked::close_device,
       invoked::update_device,

@@ -131,3 +131,107 @@ pub struct FileInfo {
   pub date: u64,
   pub size: u64,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropUpload {
+  /// File on the computer.
+  src: String,
+  /// Folder to create in the folder shown and upload into, for files from a dropped folder.
+  folder: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropPlan {
+  uploads: Vec<DropUpload>,
+  /// What was dropped but will not be sent: files that are not .tns, folders with none.
+  skipped: Vec<String>,
+}
+
+fn is_tns(path: &std::path::Path) -> bool {
+  path
+    .extension()
+    .map_or(false, |e| e.eq_ignore_ascii_case("tns"))
+}
+
+fn is_hidden(path: &std::path::Path) -> bool {
+  path
+    .file_name()
+    .map_or(false, |n| n.to_string_lossy().starts_with('.'))
+}
+
+/// The .tns files under `dir` (subfolders included, at most a few levels down), sorted; other
+/// visible files go to `skipped` as paths relative to the dropped folder's parent.
+fn collect_tns(
+  dir: &std::path::Path,
+  base: &std::path::Path,
+  depth: u32,
+  out: &mut Vec<std::path::PathBuf>,
+  skipped: &mut Vec<String>,
+) -> std::io::Result<()> {
+  let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
+  entries.sort_by_key(|e| e.file_name());
+  for entry in entries {
+    let path = entry.path();
+    if is_hidden(&path) {
+      continue;
+    }
+    let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().to_string();
+    match std::fs::metadata(&path) {
+      Ok(m) if m.is_dir() => {
+        if depth < 8 {
+          collect_tns(&path, base, depth + 1, out, skipped)?;
+        } else {
+          skipped.push(rel);
+        }
+      }
+      Ok(_) if is_tns(&path) => out.push(path),
+      Ok(_) => skipped.push(rel),
+      Err(_) => skipped.push(rel),
+    }
+  }
+  Ok(())
+}
+
+/// Decide what a drop of files and folders from the computer sends to the calculator: .tns
+/// files as they are; a folder becomes a folder of the same name holding every .tns file found
+/// in it (subfolders flattened); everything else is skipped and reported.
+#[tauri::command(async)]
+pub fn plan_drop(paths: Vec<String>) -> Result<DropPlan, SerializedError> {
+  let mut uploads = vec![];
+  let mut skipped = vec![];
+  for p in paths {
+    let path = std::path::PathBuf::from(&p);
+    let name = path
+      .file_name()
+      .map(|n| n.to_string_lossy().to_string())
+      .unwrap_or_else(|| p.clone());
+    let meta = match std::fs::metadata(&path) {
+      Ok(m) => m,
+      Err(_) => {
+        skipped.push(name);
+        continue;
+      }
+    };
+    if meta.is_dir() {
+      let base = path.parent().unwrap_or(&path).to_path_buf();
+      let mut found = vec![];
+      collect_tns(&path, &base, 0, &mut found, &mut skipped)?;
+      if found.is_empty() {
+        skipped.push(format!("{} (no .tns files)", name));
+      }
+      for f in found {
+        uploads.push(DropUpload {
+          src: f.to_string_lossy().to_string(),
+          folder: Some(name.clone()),
+        });
+      }
+    } else if is_tns(&path) {
+      uploads.push(DropUpload { src: p, folder: None });
+    } else {
+      skipped.push(name);
+    }
+  }
+  Ok(DropPlan { uploads, skipped })
+}

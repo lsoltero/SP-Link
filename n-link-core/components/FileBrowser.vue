@@ -2,7 +2,12 @@
   <div class="h-full relative">
     <div v-if="dropHover"
          class="absolute inset-0 z-40 m-2 flex items-center justify-center rounded-lg border-4 border-dashed border-blue-500 bg-blue-100 bg-opacity-75 pointer-events-none">
-      <p class="text-xl text-blue-800">Drop to send to {{ folderName }}</p>
+      <p class="text-xl text-blue-800">Drop .tns files or folders to send to {{ folderName }}</p>
+    </div>
+    <div v-if="dropNote"
+         class="absolute bottom-0 left-0 right-0 z-40 m-4 p-3 flex items-start rounded bg-yellow-100 text-yellow-900 text-sm shadow">
+      <p class="flex-grow select-text">{{ dropNote }}</p>
+      <button class="ml-2 font-bold focus:outline-none" title="Dismiss" @click="dropNote = ''">×</button>
     </div>
     <div class="border-b py-2 px-2 header flex">
       <ol class="flex">
@@ -77,9 +82,15 @@ export default class FileBrowser extends Vue {
     const stop = await this.$devices.listenFileDrop({
       hover: () => this.dropHover = true,
       cancel: () => this.dropHover = false,
-      drop: paths => {
+      drop: async paths => {
         this.dropHover = false;
-        this.$devices.uploadPaths?.(this.dev, this.path, paths);
+        try {
+          const result = await this.$devices.uploadPaths?.(this.dev, this.path, paths);
+          if (result?.skipped.length) this.showDropNote(result.skipped);
+        } catch (e) {
+          console.error(e);
+          this.showDropNote([], String(e));
+        }
       },
     });
     if (this.destroyed_) stop();
@@ -87,8 +98,21 @@ export default class FileBrowser extends Vue {
   }
 
   beforeDestroy() {
+    window.clearTimeout(this.dropNoteTimer);
     this.destroyed_ = true;
     this.stopFileDrop?.();
+  }
+
+  dropNote = '';
+  dropNoteTimer?: number;
+
+  showDropNote(skipped: string[], error = '') {
+    const n = skipped.length;
+    const names = skipped.slice(0, 3).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+    this.dropNote = error ||
+        `Skipped ${n} item${n === 1 ? '' : 's'} that ${n === 1 ? "isn't a TI-Nspire document" : "aren't TI-Nspire documents"} (.tns): ${names}`;
+    window.clearTimeout(this.dropNoteTimer);
+    this.dropNoteTimer = window.setTimeout(() => this.dropNote = '', 10000);
   }
 
   get folderName() {

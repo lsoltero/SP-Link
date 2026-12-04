@@ -266,9 +266,17 @@ class Devices extends Vue implements GenericDevices {
 
     async uploadPaths(dev: DevId | string, path: string, srcs: string[]) {
         if (typeof dev !== 'string') dev = devToString(dev);
-        for (const src of srcs) {
-            this.addToQueue(dev, {action: 'upload', path, src});
+        const plan = await invoke('plan_drop', {paths: srcs}) as
+            { uploads: { src: string; folder: string | null }[]; skipped: string[] };
+        const folders = [...new Set(plan.uploads.map(u => u.folder).filter((f): f is string => !!f))];
+        // If the folder already exists, creating it fails harmlessly and the files still go in.
+        for (const folder of folders) {
+            this.addToQueue(dev, {action: 'createDir', path: `${path}/${folder}`});
         }
+        for (const {src, folder} of plan.uploads) {
+            this.addToQueue(dev, {action: 'upload', path: folder ? `${path}/${folder}` : path, src});
+        }
+        return {skipped: plan.skipped};
     }
 
     async uploadOs(dev: DevId | string, filter: string) {

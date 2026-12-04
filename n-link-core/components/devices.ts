@@ -60,8 +60,10 @@ export interface GenericDevices {
     // Optional, desktop only: files dropped onto the window from the computer. Resolves to a
     // function that stops listening.
     listenFileDrop?(handlers: FileDropHandlers): Promise<() => void>;
-    // Optional, desktop only: queue uploads of files on the computer, by path.
-    uploadPaths?(dev: DevId | string, path: string, srcs: string[]): Promise<void>;
+    // Optional, desktop only: send files and folders on the computer, by path, to the folder
+    // `path`. Only .tns files are sent; a folder's .tns files go into a folder of the same name.
+    // Resolves to what was skipped, for telling the user.
+    uploadPaths?(dev: DevId | string, path: string, srcs: string[]): Promise<{ skipped: string[] }>;
     promptUploadFiles(dev: DevId | string, path: string): Promise<void>;
     uploadOs(dev: DevId | string, filter: string): Promise<void>;
     uploadOsFile(dev: DevId | string, file: File): Promise<void>;
