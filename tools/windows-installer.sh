@@ -61,7 +61,7 @@ if [ "${cmd}" = build ]; then
         [ -n "${run}" ] || { echo "error: the run did not appear within a minute" >&2; exit 1; }
     fi
     echo "run ${run}: https://github.com/${repo}/actions/runs/${run}"
-    echo "(a first build with nothing cached takes about 15-25 minutes)"
+    echo "(a build takes about 7 minutes: GitHub builds wdi-simple, then SP-Link and its installer)"
     gh run watch "${run}" --repo "${repo}" --interval 30 --exit-status >/dev/null || {
         echo "error: run ${run} did not succeed:" >&2
         gh run view "${run}" --repo "${repo}" >&2 || true
