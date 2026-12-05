@@ -650,12 +650,61 @@ mod invoked {
   }
 }
 
+/// The StarPilot shopping cart page (the same page as StarPilot PC's Buy button).
+pub const BUY_URL: &str = "https://www.starpath.com/catalog/software/1893.htm";
+
+/// The macOS menu bar: the app menu (About, Buy, Hide, Quit), Edit (so copy and paste work in
+/// text fields) and Window. Other platforms keep a window without a menu bar.
+#[cfg(target_os = "macos")]
+fn app_menu() -> tauri::Menu {
+  use tauri::{CustomMenuItem, Menu, MenuItem, Submenu};
+  let app = Menu::new()
+    .add_native_item(MenuItem::About("SP-Link".into()))
+    .add_native_item(MenuItem::Separator)
+    .add_item(CustomMenuItem::new("buy", "Buy StarPilot…"))
+    .add_native_item(MenuItem::Separator)
+    .add_native_item(MenuItem::Services)
+    .add_native_item(MenuItem::Separator)
+    .add_native_item(MenuItem::Hide)
+    .add_native_item(MenuItem::HideOthers)
+    .add_native_item(MenuItem::ShowAll)
+    .add_native_item(MenuItem::Separator)
+    .add_native_item(MenuItem::Quit);
+  let edit = Menu::new()
+    .add_native_item(MenuItem::Undo)
+    .add_native_item(MenuItem::Redo)
+    .add_native_item(MenuItem::Separator)
+    .add_native_item(MenuItem::Cut)
+    .add_native_item(MenuItem::Copy)
+    .add_native_item(MenuItem::Paste)
+    .add_native_item(MenuItem::SelectAll);
+  let window = Menu::new()
+    .add_native_item(MenuItem::Minimize)
+    .add_native_item(MenuItem::Zoom)
+    .add_native_item(MenuItem::Separator)
+    .add_native_item(MenuItem::CloseWindow);
+  Menu::new()
+    .add_submenu(Submenu::new("SP-Link", app))
+    .add_submenu(Submenu::new("Edit", edit))
+    .add_submenu(Submenu::new("Window", window))
+}
+
 fn main() {
   if cli::run() {
     return;
   }
   let has_registered_callback = AtomicBool::new(false);
-  tauri::Builder::default()
+  let builder = tauri::Builder::default();
+  #[cfg(target_os = "macos")]
+  let builder = builder.menu(app_menu());
+  builder
+    .on_menu_event(|event| {
+      if event.menu_item_id() == "buy" {
+        if let Err(e) = tauri::api::shell::open(BUY_URL.to_string(), None) {
+          eprintln!("{}", e);
+        }
+      }
+    })
     .on_page_load(move |window, _p| {
       if !has_registered_callback.swap(true, Ordering::SeqCst) {
         let watcher_window = window.clone();

@@ -22,18 +22,18 @@
           <div v-else-if="calculator && !calculator.info" class="flex items-center justify-center h-full">
             <div class="lds-dual-ring"/>
           </div>
-          <div v-else-if="calculator && calculator.info">
-            <calc-info :info="calculator.info" :dev="selectedCalculator"/>
-            <label class="inline-flex items-center cursor-pointer mr-2 mt-4">
-              <input type="checkbox" class="form-checkbox h-5 w-5 text-blue-600 cursor-pointer" v-model="showHidden">
-              <span class="mx-2 text-gray-700 select-none">Include hidden files</span>
-            </label>
+          <div v-else-if="calculator && calculator.info" class="calc-panel">
+            <calc-info :info="calculator.info" :dev="selectedCalculator">
+              <template #actions>
+                <star-pilot-panel :dev="selectedCalculator"/>
+              </template>
+            </calc-info>
           </div>
         </div>
       </div>
       <div class="w-full">
         <div class="h-full">
-          <file-browser v-if="calculator && calculator.info" :dev="selectedCalculator" :show-hidden="showHidden"/>
+          <file-browser v-if="calculator && calculator.info" :dev="selectedCalculator"/>
         </div>
       </div>
     </div>
@@ -46,6 +46,7 @@ import {open} from '@tauri-apps/api/shell';
 import CalcInfo from 'n-link-core/components/CalcInfo.vue';
 import FileBrowser from 'n-link-core/components/FileBrowser.vue';
 import DeviceSelect from "n-link-core/components/DeviceSelect.vue";
+import StarPilotPanel from '@/components/StarPilotPanel.vue';
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -54,13 +55,13 @@ function sleep(ms: number) {
 @Component({
   components: {
     DeviceSelect,
+    StarPilotPanel,
     FileBrowser,
     CalcInfo,
   },
 })
 export default class Home extends Vue {
   selectedCalculator: string | null = null;
-  showHidden = false;
 
   @Watch('$devices.hasEnumerated')
   onEnumerated() {
@@ -113,6 +114,22 @@ export default class Home extends Vue {
 </script>
 
 <style lang="scss" scoped>
+// Stack the calculator's buttons (Refresh, Update OS, Register, Buy) full width.
+.calc-panel ::v-deep .button {
+  display: block;
+  width: 100%;
+}
+
+.calc-panel ::v-deep .button > .flex {
+  justify-content: center;
+}
+
+// ...but not the buttons inside their dialogs.
+.calc-panel ::v-deep [role=dialog] .button {
+  display: inline-block;
+  width: auto;
+}
+
 .lds-dual-ring {
   display: inline-block;
   width: 80px;

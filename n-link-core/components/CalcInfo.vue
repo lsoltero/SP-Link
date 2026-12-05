@@ -35,6 +35,8 @@
             @click="nativeUpload ? $refs.upload.click() : $devices.uploadOs(dev, info.os_extension.split('.').pop())">
       Upload OS
     </button>
+    <!-- Extra buttons an app adds beside Refresh and Upload OS. -->
+    <slot name="actions"/>
     <input v-if="nativeUpload" ref="upload" type="file" class="hidden" :accept="info.os_extension"
            @change="uploadNative"/>
   </div>

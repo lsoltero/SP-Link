@@ -1,9 +1,17 @@
 {
+  "package": {
+    "productName": "SP-Link"
+  },
   "tauri": {
     "bundle": {
       "active": true,
-      "targets": ["deb", "msi", "appimage", "dmg"],
-      "identifier": "com.lights0123.n-link",
+      "targets": [
+        "deb",
+        "msi",
+        "appimage",
+        "dmg"
+      ],
+      "identifier": "com.starpath.sp-link",
       "icon": [
         "icons/32x32.png",
         "icons/128x128.png",
@@ -13,10 +21,10 @@
       ],
       "resources": [],
       "externalBin": [],
-      "copyright": "Copyright (c) 2021 Ben Schattinger. Licensed under GPL-3.0",
+      "copyright": "Copyright (c) 2026 Starpath School of Navigation. Based on N-Link, Copyright (c) 2021 Ben Schattinger. Licensed under GPL-3.0",
       "category": "Utility",
-      "shortDescription": "Free, cross-platform, CX-II compatible computer linking program for the TI-Nspire",
-      "longDescription": "Free, cross-platform, CX-II compatible computer linking program for the TI-Nspire",
+      "shortDescription": "Link and StarPilot installer for the TI-Nspire CX and CX II",
+      "longDescription": "SP-Link connects a TI-Nspire CX or CX II to your computer to manage its files, update its OS and install StarPilot. Based on N-Link by Ben Schattinger.",
       "macOS": {
         "frameworks": [],
         "minimumSystemVersion": "",
@@ -44,7 +52,7 @@
     },
     "windows": [
       {
-        "title": "N-Link",
+        "title": "SP-Link",
         "width": 800,
         "height": 600,
         "resizable": true,
