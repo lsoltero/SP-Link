@@ -73,7 +73,8 @@ public static class SpWinUsb {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string SectionName;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string InfFileName;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string DrvDescription;
-    public int CompatIDsOffset; public int CompatIDsLength;
+    // ULONG_PTR: 8 bytes on 64-bit Windows, so the struct is 1584 bytes, HardwareID at 1576.
+    public IntPtr CompatIDsOffset; public IntPtr CompatIDsLength;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 1)] public string HardwareID;
   }
   const int DI_ENUMSINGLEINF = 0x10000, DI_QUIETINSTALL = 0x800000, DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x800;
@@ -116,17 +117,26 @@ public static class SpWinUsb {
   // The driver models found, for the log: "description [hardware ID]; ...".
   public static string Models = "";
 
+  // The structs' sizes as .NET lays them out, which must match Windows' 64-bit ones
+  // (SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SP_DRVINFO_DATA_V2_W, SP_DRVINFO_DETAIL_DATA_W and
+  // its HardwareID): "32,584,1568,1584,1576". The Windows build checks it.
+  public static string Sizes() {
+    return Marshal.SizeOf(typeof(DevInfo)) + "," + Marshal.SizeOf(typeof(InstallParams)) + "," +
+      Marshal.SizeOf(typeof(DrvInfo)) + "," + Marshal.SizeOf(typeof(DrvDetail)) + "," +
+      Marshal.OffsetOf(typeof(DrvDetail), "HardwareID");
+  }
+
   static string Fail(string step) { return step + " failed, Windows error " + Marshal.GetLastWin32Error(); }
 
-  // The first hardware ID of a driver-list entry.
+  // The first hardware ID of a driver-list entry, or "?<Windows error>".
   static string HardwareId(IntPtr set, ref DevInfo dev, ref DrvInfo drv) {
     int needed;
     SetupDiGetDriverInfoDetailW(set, ref dev, ref drv, IntPtr.Zero, 0, out needed);
-    if (needed <= 0) return "";
+    if (needed <= 0) return "?" + Marshal.GetLastWin32Error();
     IntPtr buf = Marshal.AllocHGlobal(needed);
     try {
       Marshal.WriteInt32(buf, Marshal.SizeOf(typeof(DrvDetail)));
-      if (!SetupDiGetDriverInfoDetailW(set, ref dev, ref drv, buf, needed, out needed)) return "";
+      if (!SetupDiGetDriverInfoDetailW(set, ref dev, ref drv, buf, needed, out needed)) return "?" + Marshal.GetLastWin32Error();
       return Marshal.PtrToStringUni(new IntPtr(buf.ToInt64() + Marshal.OffsetOf(typeof(DrvDetail), "HardwareID").ToInt64()));
     } finally { Marshal.FreeHGlobal(buf); }
   }
@@ -150,10 +160,16 @@ public static class SpWinUsb {
       DrvInfo drv = new DrvInfo();
       drv.Size = Marshal.SizeOf(drv);
       Models = "";
+      // The model whose hardware ID is USB\MS_COMP_WINUSB; failing that (an ID that can't be
+      // read), the one whose name says WinUsb.
+      int pick = -1;
       for (int i = 0; SetupDiEnumDriverInfoW(set, ref dev, SPDIT_CLASSDRIVER, i, ref drv); i++) {
         string hw = HardwareId(set, ref dev, ref drv);
         Models += drv.Description + " [" + hw + "]; ";
-        if (!string.Equals(hw, "USB\\MS_COMP_WINUSB", StringComparison.OrdinalIgnoreCase)) continue;
+        if (string.Equals(hw, "USB\\MS_COMP_WINUSB", StringComparison.OrdinalIgnoreCase)) { pick = i; break; }
+        if (pick < 0 && hw.StartsWith("?") && drv.Description.IndexOf("WinUsb", StringComparison.OrdinalIgnoreCase) >= 0) pick = i;
+      }
+      if (pick >= 0 && SetupDiEnumDriverInfoW(set, ref dev, SPDIT_CLASSDRIVER, pick, ref drv)) {
         if (!SetupDiSetSelectedDriverW(set, ref dev, ref drv)) return Fail("SetupDiSetSelectedDriver");
         bool reboot;
         if (!DiInstallDevice(IntPtr.Zero, set, ref dev, ref drv, 0, out reboot)) return Fail("DiInstallDevice");
@@ -165,7 +181,7 @@ public static class SpWinUsb {
 }
 '@
 
-  L "runs as $([SpWinUsb]::Machine())"
+  L "runs as $([SpWinUsb]::Machine()), struct sizes $([SpWinUsb]::Sizes())"
   $inf = Join-Path ([Environment]::GetFolderPath('Windows')) 'INF\winusb.inf'
   $rc = 0
   foreach ($d in $devs) {

@@ -69,7 +69,9 @@ jobs:
           $cs = [regex]::Match((Get-Content -Raw $path), "(?s)@'\r?\n(.*?)\r?\n'@").Groups[1].Value
           if (-not $cs) { throw 'no C# found in winusb.ps1' }
           Add-Type -TypeDefinition $cs
-          'ok: winusb.ps1 parses and its C# compiles'
+          $sizes = [SpWinUsb]::Sizes()
+          if ($sizes -ne '32,584,1568,1584,1576') { throw "winusb.ps1's structs are $sizes, not Windows' 32,584,1568,1584,1576" }
+          "ok: winusb.ps1 parses, its C# compiles, struct sizes $sizes"
 
       - name: Build the app and its installer
         working-directory: desktop
