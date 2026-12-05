@@ -134,6 +134,26 @@ jobs:
         working-directory: desktop
         run: yarn tauri:build -b msi
 
+      # Start the app and let it run for 20 s: it must still be running, so it
+      # got past opening its window and loading its page in WebView2. (1.0.0's
+      # first build crashed there on Windows on ARM: vendor/webview2/SP-LINK.md.)
+      # On a crash, Windows' error log says where.
+      - name: Start the app
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path desktop/src-tauri/target/release/n-link.exe
+          $since = Get-Date
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+              Where-Object ProviderName -in 'Application Error', 'Windows Error Reporting' |
+              Format-List TimeCreated, ProviderName, Message
+            throw "the app exited within 20 s, with exit code $($p.ExitCode)"
+          }
+          Stop-Process -Id $p.Id -Force
+          'ok: still running after 20 s'
+
       # Unpack the installer (an administrative install, nothing is installed)
       # and check that wdi-simple sits beside SP-Link.exe, where driver.rs
       # looks. This Tauri installs it under its build name,

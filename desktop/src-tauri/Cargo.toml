@@ -34,3 +34,8 @@ default = [ "custom-protocol" ]
 [[bin]]
 name = "n-link"
 path = "src/main.rs"
+
+# wry 0.12's WebView2 bindings, with every out-value zeroed: SP-Link crashed at
+# start on Windows without it. See vendor/webview2/SP-LINK.md.
+[patch.crates-io]
+webview2 = { path = "vendor/webview2" }
