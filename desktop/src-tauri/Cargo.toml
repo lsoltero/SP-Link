@@ -39,3 +39,6 @@ path = "src/main.rs"
 # start on Windows without it. See vendor/webview2/SP-LINK.md.
 [patch.crates-io]
 webview2 = { path = "vendor/webview2" }
+# libnspire with a short wait for a CX II's handshake: a calculator left connected
+# on Windows never starts one. See vendor/libnspire-sys/SP-LINK.md.
+libnspire-sys = { path = "vendor/libnspire-sys" }

@@ -294,6 +294,116 @@ pub fn run_io<T: Send + 'static, R: Runtime>(
   }
 }
 
+/// Where libusb has no hotplug (on Windows), notice calculators being plugged in and unplugged
+/// by reading the USB device list once a second: Windows lists its devices afresh each time, so
+/// an unplugged calculator drops out at once. Unplugging a calculator and plugging it back in
+/// restarts its link, which a CX II needs on Windows (vendor/libnspire-sys/SP-LINK.md); a
+/// replug quicker than a second may be missed, and the calculator then just stays listed.
+fn poll_devices<R: Runtime>(window: Window<R>) {
+  // Calculators SP-Link could not add (another program may hold one), why, and when it last
+  // tried: tried again every 10 s, and logged only when the reason changes.
+  let mut failed: HashMap<(u8, u8), (String, std::time::Instant)> = HashMap::new();
+  loop {
+    std::thread::sleep(Duration::from_secs(1));
+    let list = match rusb::devices() {
+      Ok(list) => list,
+      Err(e) => {
+        applog::line(&format!("poll: no USB device list ({})", e));
+        continue;
+      }
+    };
+    let present: Vec<rusb::Device<GlobalContext>> = list
+      .iter()
+      .filter(|d| {
+        d.device_descriptor().map_or(false, |desc| {
+          desc.vendor_id() == VID && matches!(desc.product_id(), libnspire::PID | PID_CX2)
+        })
+      })
+      .collect();
+    let keys: Vec<(u8, u8)> = present.iter().map(|d| (d.bus_number(), d.address())).collect();
+    failed.retain(|k, _| keys.contains(k));
+
+    let gone: Vec<(u8, u8)> = DEVICES
+      .read()
+      .unwrap()
+      .keys()
+      .filter(|k| !keys.contains(k))
+      .copied()
+      .collect();
+    for key in gone {
+      if DEVICES.write().unwrap().remove(&key).is_some() {
+        applog::line(&format!("calculator {}:{} unplugged", key.0, key.1));
+        if let Err(msg) = window.emit(
+          "removeDevice",
+          DevId {
+            bus_number: key.0,
+            address: key.1,
+          },
+        ) {
+          eprintln!("{}", msg);
+        }
+      }
+    }
+
+    for device in present {
+      let key = (device.bus_number(), device.address());
+      if DEVICES.read().unwrap().contains_key(&key)
+        || failed.get(&key).map_or(false, |(_, at)| at.elapsed() < Duration::from_secs(10))
+      {
+        continue;
+      }
+      let is_cx_ii = device
+        .device_descriptor()
+        .map_or(false, |d| d.product_id() == PID_CX2);
+      match add_device(Arc::new(device)) {
+        Ok((key, dev)) => {
+          failed.remove(&key);
+          applog::line(&format!(
+            "calculator {}:{} plugged in: {}{}",
+            key.0,
+            key.1,
+            dev.name,
+            if dev.needs_drivers { ", needs a driver" } else { "" }
+          ));
+          let msg = AddDevice {
+            dev: DevId {
+              bus_number: key.0,
+              address: key.1,
+            },
+            name: dev.name.clone(),
+            is_cx_ii,
+            needs_drivers: dev.needs_drivers,
+          };
+          // The frontend's own enumerate may have added it meanwhile: keep that one.
+          let added = {
+            let mut devices = DEVICES.write().unwrap();
+            if devices.contains_key(&key) {
+              false
+            } else {
+              devices.insert(key, dev);
+              true
+            }
+          };
+          if added {
+            if let Err(msg) = window.emit("addDevice", msg) {
+              eprintln!("{}", msg);
+            }
+          }
+        }
+        // Busy for a moment: try again on the next look.
+        Err(rusb::Error::Busy) => {}
+        Err(e) => {
+          let why = e.to_string();
+          if failed.get(&key).map_or(true, |(was, _)| *was != why) {
+            applog::line(&format!("calculator {}:{} could not be added ({})", key.0, key.1, why));
+          }
+          failed.insert(key, (why, std::time::Instant::now()));
+        }
+      }
+    }
+  }
+}
+
 /// Notice when an open calculator is unplugged. On macOS (libusb 1.0.23), once libnspire has
 /// reset a device while opening it, its unplug produces no hotplug LEFT event and it stays in
 /// libusb's device list. A standard USB GET_STATUS request on endpoint 0 (answered by the
@@ -405,8 +515,39 @@ mod invoked {
     } else {
       return Err("Failed to find device".into());
     };
-    let handle = libnspire::Handle::new(device.open()?)?;
-    let info = handle.info()?;
+    let usb = match device.open() {
+      Ok(usb) => usb,
+      // WinUSB lets one handle hold a device: another program has it, or SP-Link's last try
+      // still does for a few seconds more.
+      Err(rusb::Error::Access) => {
+        return Err(
+          "Another program, or SP-Link's last try, is still using the calculator. Wait a few \
+           seconds and try again. If that doesn't help, unplug it and plug it back in."
+            .into(),
+        )
+      }
+      Err(e) => return Err(e.into()),
+    };
+    let is_cx_ii = device
+      .device_descriptor()
+      .map_or(false, |d| d.product_id() == libnspire::PID_CX2);
+    let started = libnspire::Handle::new(usb).and_then(|handle| Ok((handle.info()?, handle)));
+    let (info, handle) = match started {
+      Ok(started) => started,
+      // A CX II starts the link itself when its USB connection comes up. On Windows SP-Link
+      // cannot restart that connection, so a CX II still connected to an earlier session (an
+      // SP-Link that was quit) never starts it: vendor/libnspire-sys/SP-LINK.md.
+      Err(e) if is_cx_ii => {
+        return Err(
+          format!(
+            "The calculator didn't start the connection. Unplug it and plug it back in. ({})",
+            e
+          )
+          .into(),
+        )
+      }
+      Err(e) => return Err(e.into()),
+    };
     {
       let mut guard = DEVICES.write().unwrap();
       let device = guard
@@ -757,7 +898,8 @@ fn main() {
             GlobalContext::default().handle_events(None).unwrap();
           });
         } else {
-          println!("no hotplug");
+          let poll_window = window.clone();
+          std::thread::spawn(move || poll_devices(poll_window));
         }
       }
     })
