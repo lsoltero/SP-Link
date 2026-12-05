@@ -135,19 +135,22 @@ jobs:
         run: yarn tauri:build -b msi
 
       # Unpack the installer (an administrative install, nothing is installed)
-      # and check that wdi-simple.exe sits beside the app, where driver.rs looks.
-      - name: Check the installer has wdi-simple.exe
+      # and check that wdi-simple sits beside SP-Link.exe, where driver.rs
+      # looks. This Tauri installs it under its build name,
+      # wdi-simple-x86_64-pc-windows-msvc.exe; driver.rs takes either name.
+      - name: Check the installer has wdi-simple
         shell: pwsh
         run: |
           $msi = Get-ChildItem desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
           $dest = Join-Path $PWD 'msi-check'
           $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$dest`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /a exited with $($p.ExitCode)" }
-          Get-ChildItem -Recurse $dest -File | ForEach-Object { $_.FullName.Substring($dest.Length) }
-          $wdi = Get-ChildItem -Recurse $dest -Filter wdi-simple.exe | Select-Object -First 1
-          $app = Get-ChildItem -Recurse $dest -Filter *.exe | Where-Object Name -ne 'wdi-simple.exe' | Select-Object -First 1
-          if (-not $wdi) { throw 'the installer has no wdi-simple.exe' }
-          if ($wdi.DirectoryName -ne $app.DirectoryName) { throw "wdi-simple.exe is in $($wdi.DirectoryName), the app in $($app.DirectoryName)" }
+          Get-ChildItem -Recurse $dest -File | Where-Object FullName -notmatch '\\System(32|64)\\' | ForEach-Object { $_.FullName.Substring($dest.Length) }
+          $app = Get-ChildItem -Recurse $dest -Filter SP-Link.exe | Select-Object -First 1
+          if (-not $app) { throw 'the installer has no SP-Link.exe' }
+          $wdi = Get-ChildItem $app.DirectoryName -File | Where-Object Name -in 'wdi-simple-x86_64-pc-windows-msvc.exe', 'wdi-simple.exe'
+          if (-not $wdi) { throw "the installer has no wdi-simple beside SP-Link.exe in $($app.DirectoryName)" }
+          "ok: $($wdi.Name) beside SP-Link.exe"
 
       - name: Name the installer
         id: installer

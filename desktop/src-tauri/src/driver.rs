@@ -137,21 +137,20 @@ mod imp {
     Ok(infs)
   }
 
-  /// wdi-simple.exe, beside SP-Link.exe.
+  /// wdi-simple, beside SP-Link.exe. This Tauri's MSI installs a sidecar under its build name,
+  /// with the target triple; later Tauris drop the triple.
   fn wdi_simple() -> Result<PathBuf, SerializedError> {
     let exe = std::env::current_exe()?;
-    let path = exe
-      .parent()
-      .ok_or("SP-Link could not find its own folder.")?
-      .join("wdi-simple.exe");
-    if !path.is_file() {
-      return Err(
-        "This copy of SP-Link has no driver installer (wdi-simple.exe). Install SP-Link again \
-         from its installer."
-          .into(),
-      );
-    }
-    Ok(path)
+    let dir = exe.parent().ok_or("SP-Link could not find its own folder.")?;
+    ["wdi-simple-x86_64-pc-windows-msvc.exe", "wdi-simple.exe"]
+      .iter()
+      .map(|name| dir.join(name))
+      .find(|path| path.is_file())
+      .ok_or_else(|| {
+        "This copy of SP-Link has no driver installer (wdi-simple). Install SP-Link again from \
+         its installer."
+          .into()
+      })
   }
 
   /// Whether Windows itself runs on an ARM processor. SP-Link is an x64 program, which Windows on
