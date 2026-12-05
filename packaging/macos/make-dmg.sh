@@ -192,7 +192,7 @@ tiffutil -cathidpicheck "${here}/dmg-background.png" \
          "${here}/dmg-background@2x.png" -out "${background}" >/dev/null
 
 mkdir -p "${outdir}"
-rm -f "${dmg}" "${outdir}"/rw.*.dmg
+rm -f "${dmg}" "${dmg}.source" "${outdir}"/rw.*.dmg
 
 # Slot positions match tools/dmg_background.py.
 layout=(
@@ -271,6 +271,16 @@ if [ "${styled}" = 1 ]; then
 else
     echo "note: no backdrop or icon positions in this image."
 fi
+
+# What the image was made from, for make publish (tools/publish-release.sh),
+# which will not upload an image made from another commit or an unclean tree.
+{
+    echo "commit    $(git -C "${root}" rev-parse HEAD 2>/dev/null || echo '?')"
+    echo "clean     $([ -z "${src_dirty}" ] && echo yes || echo no)"
+    echo "arch      $(lipo -archs "${exe}")"
+    echo "signed    ${identity:-ad hoc}"
+    echo "made      $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "${dmg}.source"
 
 echo
 echo "${dmg}"

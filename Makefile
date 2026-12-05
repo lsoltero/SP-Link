@@ -17,6 +17,8 @@
 #                    submitted to Apple, stapled, checked     (Luis's)
 #   make WinBuild    build the Windows installer on GitHub and fetch it
 #   make WinSetup    fetch the newest Windows installer GitHub has built
+#   make publish     the disk image, the Windows installer and the release
+#                    notes on GitHub Releases, as a draft          (Luis's)
 #   make help        every target, with a word on each
 
 VERSION := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' desktop/src-tauri/Cargo.toml | head -n 1)
@@ -81,7 +83,16 @@ STYLED ?= 1
 WIN_REF ?= $(shell git branch --show-current)
 export WIN_REF
 
-.PHONY: help version app run dmg package notarize WinBuild WinSetup background clean
+# GitHub Releases (make publish). Tags are sp-link-v<version>: the plain
+# v<version> tags are n-link's own releases, which this fork inherited.
+RELEASE_REPO  ?= lsoltero/SP-Link
+TAG           ?= sp-link-v$(VERSION)
+RELEASE_NOTES ?= packaging/release-notes/$(VERSION).md
+WIN_SETUP     := Downloads/WinSetup/SP-Link-$(VERSION)-Setup.msi
+# DRAFT=0 publishes at once; the default is a draft to check on GitHub first.
+DRAFT ?= 1
+
+.PHONY: help version app run dmg package notarize WinBuild WinSetup publish background clean
 
 help:
 	@echo "SP-Link $(VERSION)"
@@ -107,6 +118,13 @@ help:
 	@echo "  WinBuild       start the windows workflow on $(WIN_REF) (pushed), wait, fetch its .msi"
 	@echo "  WinSetup       fetch the newest successful run's .msi from $(WIN_REF)"
 	@echo "                 (WIN_REF=<branch> for another)"
+	@echo
+	@echo "Releasing -- on https://github.com/$(RELEASE_REPO)/releases (Luis's):"
+	@echo "  publish        $(DMG) (notarized), $(WIN_SETUP)"
+	@echo "                 and $(RELEASE_NOTES) as release $(TAG), a draft"
+	@echo "                 DRAFT=0: published at once. DRY_RUN=1: check and print only."
+	@echo "                 ALLOW_UNNOTARIZED=1: an image not notarized, as a pre-release"
+	@echo "                 (tools/publish-release.sh: the checks it makes first)"
 	@echo
 	@echo "Signing -- names only; the keys and the password stay in the keychain:"
 	@echo "  this run:  CODESIGN_IDENTITY=\"$(CODESIGN_IDENTITY)\"$(if $(CODESIGN_IDENTITY),, (empty: ad hoc))"
@@ -172,6 +190,17 @@ WinBuild:
 
 WinSetup:
 	tools/windows-installer.sh fetch "$(WIN_REF)"
+
+# --- GitHub Releases -----------------------------------------------------------
+#
+# **Outward-facing, so never a side effect**: only `make publish` uploads, and
+# by default as a draft. It builds nothing: it uploads what make notarize and
+# make WinBuild made, after checking they are this commit (tools/publish-release.sh).
+
+publish:
+	VERSION="$(VERSION)" TAG="$(TAG)" RELEASE_NOTES="$(RELEASE_NOTES)" \
+	DMG="$(DMG)" MSI="$(WIN_SETUP)" REPO="$(RELEASE_REPO)" DRAFT="$(DRAFT)" \
+	  tools/publish-release.sh
 
 # --- cleaning ----------------------------------------------------------------
 
