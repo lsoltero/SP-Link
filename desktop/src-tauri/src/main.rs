@@ -581,10 +581,11 @@ mod invoked {
     let started = libnspire::Handle::new(usb).and_then(|handle| Ok((handle.info()?, handle)));
     let (info, handle) = match started {
       Ok(started) => started,
-      // A CX II starts the link itself when its USB connection comes up. On Windows SP-Link
-      // cannot restart that connection, so a CX II still connected to an earlier session (an
-      // SP-Link that was quit) never starts it: vendor/libnspire-sys/SP-LINK.md.
-      Err(e) if is_cx_ii => {
+      // A calculator starts the link itself when its USB connection comes up. On Windows
+      // SP-Link cannot restart that connection, so one still connected to an earlier session
+      // (an SP-Link that was quit) never starts it: vendor/libnspire-sys/SP-LINK.md. A CX II
+      // then fails as Busy, an original CX as Timeout.
+      Err(e) if is_cx_ii || matches!(e, libnspire::Error::Timeout) => {
         return Err(
           format!(
             "The calculator didn't start the connection. Unplug it and plug it back in. ({})",
@@ -836,26 +837,37 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, "move_file", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    // No time limit: on an original CX a move into another folder is a read and a write.
+    crate::run_io(&win, dev, "move_file", None, move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       match handle.move_file(&src, &dest) {
-        // An original CX (OS 4.5) renames within a folder but refuses to move into another
-        // (seen 2026-12-05): move a file as a copy, then delete the original once copied.
-        Err(libnspire::Error::Invalid) => {
-          let is_dir = handle
-            .file_attr(&src)
-            .map(|a| matches!(a.entry_type(), libnspire::dir::EntryType::Directory))
-            .unwrap_or(false);
-          if is_dir {
+        // An original CX (OS 4.5) renames within a folder, but refuses to move a file into
+        // another (reply 0xff07, "packet too large" in TiLP's list) and has no copy (reply
+        // 0x060b), seen 2026-12-05. Move it the long way: read it, write it into the other
+        // folder, then delete the original once written. As slow as an upload.
+        Err(libnspire::Error::Refused(reply)) => {
+          crate::applog::line(&format!(
+            "move_file {}:{}: the calculator refused the move (reply {:#06x}); reading and writing it instead",
+            dev.bus_number, dev.address, reply
+          ));
+          let attr = err_wrap(handle.file_attr(&src), dev, &window)?;
+          if matches!(attr.entry_type(), libnspire::dir::EntryType::Directory) {
             return Err("This calculator can't move a folder into another folder.".into());
           }
-          err_wrap(handle.copy_file(&src, &dest), dev, &window)?;
+          let size = attr.size() as usize;
+          let mut buf = vec![0; size];
+          err_wrap(
+            handle.read_file(&src, &mut buf, &mut progress_sender(&window, dev, size)),
+            dev,
+            &window,
+          )?;
+          err_wrap(
+            handle.write_file(&dest, &buf, &mut progress_sender(&window, dev, size)),
+            dev,
+            &window,
+          )?;
           err_wrap(handle.delete_file(&src), dev, &window)?;
-          crate::applog::line(&format!(
-            "move_file {}:{}: the calculator refused to move it, so copied it and deleted the original",
-            dev.bus_number, dev.address
-          ));
           Ok(())
         }
         res => {

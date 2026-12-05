@@ -166,7 +166,8 @@ int nspire_file_move(nspire_handle_t *handle,
 	if ( (ret = data_scan("h", buffer, sizeof(buffer), &result)) )
 		goto end;
 
-	ret = (result == 0xFF00) ? NSPIRE_ERR_SUCCESS : -NSPIRE_ERR_INVALID;
+	/* SP-Link: keep what the calculator replied, as -(0x10000 | reply) (SP-LINK.md) */
+	ret = (result == 0xFF00) ? NSPIRE_ERR_SUCCESS : -(int)(0x10000 | result);
 end:
 	service_disconnect(handle);
 	return ret;
@@ -196,7 +197,8 @@ int nspire_file_copy(nspire_handle_t *handle,
 	if ( (ret = data_scan("h", buffer, sizeof(buffer), &result)) )
 		goto end;
 
-	ret = (result == 0xFF00) ? NSPIRE_ERR_SUCCESS : -NSPIRE_ERR_INVALID;
+	/* SP-Link: keep what the calculator replied, as -(0x10000 | reply) (SP-LINK.md) */
+	ret = (result == 0xFF00) ? NSPIRE_ERR_SUCCESS : -(int)(0x10000 | result);
 end:
 	service_disconnect(handle);
 	return ret;

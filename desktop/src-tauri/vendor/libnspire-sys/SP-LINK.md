@@ -28,4 +28,9 @@ libnspire held the calculator for over a minute (seen 2026-12-05, Windows 11).
   request with two reads of 10 s instead of one, so a request repeated after one
   that went unheard on Windows is still caught.
 
+- `nspire_file_move` and `nspire_file_copy` (services/file.c) return what the
+  calculator replied when it refuses, as `-(0x10000 | reply)`, instead of
+  `-NSPIRE_ERR_INVALID` for any reply; vendor/libnspire reads it as
+  `Error::Refused(reply)`.
+
 Everything else is crates.io's 0.3.4.

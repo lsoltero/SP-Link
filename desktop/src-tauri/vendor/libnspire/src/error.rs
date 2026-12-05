@@ -37,6 +37,8 @@ pub enum Error {
     Exists,
     /// Path does not exist
     DoesNotExist,
+    /// The calculator refused (it replied {0:#06x})
+    Refused(u16),
     /// Null byte in string: `{0}`
     NulError(#[from] NulError),
     /// Rusb error: `{0}`
@@ -55,6 +57,10 @@ pub(crate) fn err(code: c_int) -> Result<()> {
     // LIBUSB_ERROR_ACCESS, "Access denied", and -8 (-NSPIRE_ERR_BUSY) as "LibUSB error".
     // libnspire turns libusb's errors into NSPIRE_ERR_* itself (usb_xfer), so the
     // magnitude of a negative code is the NSPIRE_ERR_* to report.
+    // A move or copy the calculator refused returns -(0x10000 | its reply) (SP-LINK.md).
+    if code <= -0x10000 && code > -0x20000 {
+        return Err(Error::Refused(((-code) & 0xFFFF) as u16));
+    }
     let code = if code < 0 && (-code) < NSPIRE_ERR_MAX as c_int { -code } else { code };
     #[forbid(unreachable_patterns)]
     match code as c_uint {
