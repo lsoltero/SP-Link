@@ -839,8 +839,30 @@ mod invoked {
     crate::run_io(&win, dev, "move_file", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
-      err_wrap(handle.move_file(&src, &dest), dev, &window)?;
-      Ok(())
+      match handle.move_file(&src, &dest) {
+        // An original CX (OS 4.5) renames within a folder but refuses to move into another
+        // (seen 2026-12-05): move a file as a copy, then delete the original once copied.
+        Err(libnspire::Error::Invalid) => {
+          let is_dir = handle
+            .file_attr(&src)
+            .map(|a| matches!(a.entry_type(), libnspire::dir::EntryType::Directory))
+            .unwrap_or(false);
+          if is_dir {
+            return Err("This calculator can't move a folder into another folder.".into());
+          }
+          err_wrap(handle.copy_file(&src, &dest), dev, &window)?;
+          err_wrap(handle.delete_file(&src), dev, &window)?;
+          crate::applog::line(&format!(
+            "move_file {}:{}: the calculator refused to move it, so copied it and deleted the original",
+            dev.bus_number, dev.address
+          ));
+          Ok(())
+        }
+        res => {
+          err_wrap(res, dev, &window)?;
+          Ok(())
+        }
+      }
     })
   }
 

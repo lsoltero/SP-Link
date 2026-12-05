@@ -47,3 +47,6 @@ webview2 = { path = "vendor/webview2" }
 # libnspire with a short wait for a CX II's handshake: a calculator left connected
 # on Windows never starts one. See vendor/libnspire-sys/SP-LINK.md.
 libnspire-sys = { path = "vendor/libnspire-sys" }
+# libnspire's Rust wrapper with its errors read right (they were reported as libusb's, e.g.
+# "Access denied" for a refused move). See vendor/libnspire/SP-LINK.md.
+libnspire = { path = "vendor/libnspire" }
