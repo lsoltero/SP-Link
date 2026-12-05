@@ -61,8 +61,9 @@ jobs:
       # --- wdi-simple.exe: installs the WinUSB driver an original TI-Nspire CX
       # needs (src-tauri/src/driver.rs runs it). It is libwdi's example program,
       # Zadig's engine, built here from source the way libwdi's own CI builds it
-      # (.github/workflows/vs2022.yml at the same commit), with Microsoft's WinUSB
-      # redistributables and the libusb0 / libusbK driver files it embeds.
+      # (.github/workflows/vs2022.yml at the same commit), but without ARM64,
+      # with Microsoft's WinUSB redistributables and the libusb0 / libusbK
+      # driver files it embeds.
       # libwdi is LGPL-3.0: BUILD.txt names the source.
       - name: libwdi ${{ env.LIBWDI_TAG }} source
         uses: actions/checkout@v7
@@ -84,6 +85,18 @@ jobs:
           move libusb-win32* libusb0
           move libusbK* libusbk
 
+      # SP-Link is x64 only, and windows-latest's Visual Studio has the VS 2022
+      # tools libwdi asks for (v143) for x86 and x64 but not ARM64: leave
+      # libwdi's ARM64 helper out (msvc/config.h's OPT_ARM, and the project
+      # libwdi_static builds with it), and build wdi-simple alone.
+      - name: libwdi without ARM64
+        working-directory: libwdi
+        run: |
+          sed -i 's|^#define OPT_ARM|// #define OPT_ARM|' msvc/config.h
+          sed -i '/installer_arm64\.vcxproj/,/<\/ProjectReference>/d' libwdi/.msvc/libwdi_static.vcxproj
+          grep -n 'OPT_ARM' msvc/config.h
+          if grep -n installer_arm64 libwdi/.msvc/libwdi_static.vcxproj; then exit 1; fi
+
       - uses: microsoft/setup-msbuild@v2
 
       - name: Build wdi-simple.exe
@@ -94,7 +107,7 @@ jobs:
           BUILD_MACROS: '"WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""'
         run: |
           for %%P in (Win32 x64) do (
-            msbuild libwdi.sln /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
+            msbuild libwdi.sln /t:wdi-simple /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
           )
           dir x64\Release\examples\wdi-simple.exe || exit /b 1
 
