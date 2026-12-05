@@ -17,6 +17,14 @@ pub struct DevId {
 }
 
 pub fn add_device(dev: Arc<rusb::Device<GlobalContext>>) -> rusb::Result<((u8, u8), Device)> {
+  probe_device(dev, true)
+}
+
+/// add_device, saying in the log why a calculator can't be read if `log`.
+pub fn probe_device(
+  dev: Arc<rusb::Device<GlobalContext>>,
+  log: bool,
+) -> rusb::Result<((u8, u8), Device)> {
   let descriptor = dev.device_descriptor()?;
   if !(descriptor.vendor_id() == VID && matches!(descriptor.product_id(), PID | PID_CX2)) {
     return Err(rusb::Error::Other);
@@ -31,15 +39,32 @@ pub fn add_device(dev: Arc<rusb::Device<GlobalContext>>) -> rusb::Result<((u8, u
       )?,
       false,
     ),
-    Err(rusb::Error::NotSupported) | Err(rusb::Error::Access) => (
-      if descriptor.product_id() == PID_CX2 {
-        "TI-Nspire CX II"
-      } else {
-        "TI-Nspire"
+    // NotSupported: the calculator has a driver libusb cannot use (on Windows, TI's, or none).
+    // Access: on Linux, no udev rule lets SP-Link use it, which the window explains. Elsewhere
+    // something has it open for the moment (another program, or SP-Link itself while it
+    // starts): no driver is missing, and opening it later says so if it is still busy.
+    Err(e @ rusb::Error::NotSupported) | Err(e @ rusb::Error::Access) => {
+      let needs_drivers = e == rusb::Error::NotSupported || cfg!(target_os = "linux");
+      if log {
+        crate::applog::line(&format!(
+          "calculator {}:{} PID {:04x}: can't read it ({}){}",
+          dev.bus_number(),
+          dev.address(),
+          descriptor.product_id(),
+          e,
+          if needs_drivers { ", needs a driver" } else { ", busy" }
+        ));
       }
-      .to_string(),
-      true,
-    ),
+      (
+        if descriptor.product_id() == PID_CX2 {
+          "TI-Nspire CX II"
+        } else {
+          "TI-Nspire"
+        }
+        .to_string(),
+        needs_drivers,
+      )
+    }
     Err(other) => return Err(other),
   };
 

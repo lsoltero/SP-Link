@@ -306,6 +306,11 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
   // Calculators SP-Link could not add (another program may hold one), why, and when it last
   // tried: tried again every 10 s, and logged only when the reason changes.
   let mut failed: HashMap<(u8, u8), (String, std::time::Instant)> = HashMap::new();
+  let mut last_recheck = std::time::Instant::now();
+  // When each calculator not yet added was first seen: just after it is plugged in, Windows may
+  // not have attached its driver yet (WinUSB, for a CX II), so wait up to 4 s for one before
+  // calling it driverless.
+  let mut first_seen: HashMap<(u8, u8), std::time::Instant> = HashMap::new();
   loop {
     std::thread::sleep(Duration::from_secs(1));
     let list = match rusb::devices() {
@@ -325,6 +330,7 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       .collect();
     let keys: Vec<(u8, u8)> = present.iter().map(|d| (d.bus_number(), d.address())).collect();
     failed.retain(|k, _| keys.contains(k));
+    first_seen.retain(|k, _| keys.contains(k));
 
     let gone: Vec<(u8, u8)> = DEVICES
       .read()
@@ -348,6 +354,39 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       }
     }
 
+    // A calculator that needed a driver is looked at again every 3 s: it may have one now (SP-Link
+    // or Device Manager installed it, or Windows had not attached WinUSB yet when it was first
+    // seen, just after being plugged in: seen 2026-12-05). If it can be opened
+    // now it is replaced, as if plugged in again; otherwise nothing changes, so the window's
+    // "Driver required" (and an Install driver running) is left alone.
+    if last_recheck.elapsed() >= Duration::from_secs(3) {
+      last_recheck = std::time::Instant::now();
+      let waiting: Vec<((u8, u8), Arc<rusb::Device<GlobalContext>>)> = DEVICES
+        .read()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d.needs_drivers)
+        .map(|(k, d)| (*k, d.device.clone()))
+        .collect();
+      for (key, device) in waiting {
+        if let Ok((_, dev)) = crate::cmd::probe_device(device, false) {
+          if !dev.needs_drivers && DEVICES.write().unwrap().remove(&key).is_some() {
+            applog::line(&format!("calculator {}:{} can be used now", key.0, key.1));
+            if let Err(msg) = window.emit(
+              "removeDevice",
+              DevId {
+                bus_number: key.0,
+                address: key.1,
+              },
+            ) {
+              eprintln!("{}", msg);
+            }
+            // The loop below adds it afresh.
+          }
+        }
+      }
+    }
+
     for device in present {
       let key = (device.bus_number(), device.address());
       if DEVICES.read().unwrap().contains_key(&key)
@@ -358,9 +397,14 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       let is_cx_ii = device
         .device_descriptor()
         .map_or(false, |d| d.product_id() == PID_CX2);
-      match add_device(Arc::new(device)) {
+      let seen = *first_seen.entry(key).or_insert_with(std::time::Instant::now);
+      let settled = seen.elapsed() >= Duration::from_secs(4);
+      match crate::cmd::probe_device(Arc::new(device), settled) {
+        // No driver yet, so soon after it appeared: look again next second.
+        Ok((_, ref dev)) if dev.needs_drivers && !settled => {}
         Ok((key, dev)) => {
           failed.remove(&key);
+          first_seen.remove(&key);
           applog::line(&format!(
             "calculator {}:{} plugged in: {}{}",
             key.0,
