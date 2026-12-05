@@ -37,7 +37,7 @@ export type Cmd = { id: number } & PartialCmd;
 
 // listVersion: bumped to make the file browser re-list the folder it shows.
 // error: shown to the user, e.g. when the calculator stops answering.
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string };
+export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string; restarting?: boolean };
 
 // Files dragged from the computer onto the window (desktop): their paths.
 export type FileDropHandlers = { hover(paths: string[]): void; drop(paths: string[]): void; cancel(): void };

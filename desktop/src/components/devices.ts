@@ -52,7 +52,7 @@ export type PartialCmd = { action: 'download'; path: [string, number]; dest: str
 
 export type Cmd = { id: number } & PartialCmd;
 
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string };
+export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string; restarting?: boolean };
 
 async function downloadFile(dev: DevId | string, path: [string, number], dest: string) {
     if (typeof dev === 'string') dev = stringToDev(dev);
@@ -140,7 +140,7 @@ class Devices extends Vue implements GenericDevices {
         listen('deviceError', dev => {
             const payload = dev.payload as { message: string } & DevId;
             const device = this.devices[devToString(payload)];
-            if (!device) return;
+            if (!device || device.restarting) return;
             this.$set(device, 'error', payload.message);
             if (device.queue) device.queue.splice(1);
         });
@@ -164,10 +164,12 @@ class Devices extends Vue implements GenericDevices {
             const cmd = device.queue[0];
             if (!cmd) {
                 device.running = false;
-                // The queue is done: re-list the folder shown, once for the whole batch.
-                this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
+                // The queue is done: re-list the folder shown, once for the whole batch. Not while
+                // the calculator restarts after an OS install: it comes back as a new device.
+                if (!device.restarting) this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
                 return;
             }
+            let ok = false;
             try {
                 if (cmd.action === 'download') {
                     await downloadFile(dev, cmd.path, cmd.dest);
@@ -186,12 +188,24 @@ class Devices extends Vue implements GenericDevices {
                 } else if (cmd.action === 'copy') {
                     await copy(dev, cmd.src, cmd.dest);
                 }
+                ok = true;
             } catch (e) {
                 console.error(e);
             }
             if ('progress' in device) this.$delete(device, 'progress');
             device.queue.shift();
-            await this.update(dev);
+            // After an OS install the calculator restarts: it can't answer, and it comes back as
+            // a new device. Asking it for its info now would only report it as not responding.
+            if (cmd.action === 'uploadOs' && ok) {
+                this.$set(device, 'restarting', true);
+                if (device.error) this.$delete(device, 'error');
+                continue;
+            }
+            try {
+                await this.update(dev);
+            } catch (e) {
+                console.error(e);
+            }
         }
     }
 

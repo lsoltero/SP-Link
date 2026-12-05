@@ -175,6 +175,37 @@ pub const QUICK_TIMEOUT: Duration = Duration::from_secs(20);
 pub const NOT_RESPONDING: &str =
   "The calculator is not responding. Unplug it and plug it back in.";
 
+lazy_static::lazy_static! {
+  /// Calculators with a transfer running, and how many.
+  static ref BUSY: Mutex<HashMap<DevId, usize>> = Mutex::new(HashMap::new());
+}
+
+fn is_busy(dev: DevId) -> bool {
+  BUSY.lock().unwrap().get(&dev).map_or(false, |n| *n > 0)
+}
+
+/// Marks a calculator busy with a transfer until dropped.
+struct BusyGuard(DevId);
+
+impl BusyGuard {
+  fn new(dev: DevId) -> Self {
+    *BUSY.lock().unwrap().entry(dev).or_insert(0) += 1;
+    BusyGuard(dev)
+  }
+}
+
+impl Drop for BusyGuard {
+  fn drop(&mut self) {
+    let mut busy = BUSY.lock().unwrap();
+    if let Some(n) = busy.get_mut(&self.0) {
+      *n -= 1;
+      if *n == 0 {
+        busy.remove(&self.0);
+      }
+    }
+  }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct DeviceError {
@@ -195,16 +226,25 @@ pub fn run_io<T: Send + 'static, R: Runtime>(
   io: impl FnOnce() -> Result<T, SerializedError> + Send + 'static,
 ) -> Result<T, SerializedError> {
   let (tx, rx) = std::sync::mpsc::channel();
+  // A transfer (no timeout) marks the calculator busy while it runs.
+  let busy = if timeout.is_none() { Some(BusyGuard::new(dev)) } else { None };
   std::thread::spawn(move || {
     let _ = tx.send(io());
   });
   let res = match timeout {
-    Some(t) => rx.recv_timeout(t).map_err(|e| match e {
-      std::sync::mpsc::RecvTimeoutError::Timeout => true,
-      std::sync::mpsc::RecvTimeoutError::Disconnected => false,
-    }),
+    Some(t) => loop {
+      match rx.recv_timeout(t) {
+        Ok(r) => break Ok(r),
+        // A command queued behind a transfer (an OS install takes minutes) is waiting for the
+        // calculator's lock, not for a calculator that stopped answering: keep waiting.
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) if is_busy(dev) => continue,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break Err(true),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err(false),
+      }
+    },
     None => rx.recv().map_err(|_| false),
   };
+  drop(busy);
   match res {
     Ok(r) => r,
     Err(timed_out) => {
