@@ -98,6 +98,23 @@ public static class SpWinUsb {
   static extern bool SetupDiSetSelectedDriverW(IntPtr set, ref DevInfo dev, ref DrvInfo drv);
   [DllImport("newdev.dll", SetLastError = true, CharSet = CharSet.Unicode)]
   static extern bool DiInstallDevice(IntPtr parent, IntPtr set, ref DevInfo dev, ref DrvInfo drv, int flags, out bool reboot);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")]
+  static extern bool GetProcessInformation(IntPtr process, int infoClass, out long info, int size);
+
+  // What this process runs as: 0xAA64 native ARM64, 0x8664 x64 (emulated, on an ARM PC), from
+  // GetProcessInformation(ProcessMachineTypeInfo), which Windows 11 has; else "unknown".
+  public static string Machine() {
+    try {
+      long info;
+      if (GetProcessInformation(GetCurrentProcess(), 9, out info, 8)) return "0x" + (info & 0xFFFF).ToString("X4");
+    } catch (Exception) { }
+    return "unknown";
+  }
+
+  // The driver models found, for the log: "description [hardware ID]; ...".
+  public static string Models = "";
 
   static string Fail(string step) { return step + " failed, Windows error " + Marshal.GetLastWin32Error(); }
 
@@ -132,8 +149,11 @@ public static class SpWinUsb {
       if (!SetupDiOpenDeviceInfoW(set, instanceId, IntPtr.Zero, DIOD_INHERIT_CLASSDRVS, ref dev)) return Fail("SetupDiOpenDeviceInfo");
       DrvInfo drv = new DrvInfo();
       drv.Size = Marshal.SizeOf(drv);
+      Models = "";
       for (int i = 0; SetupDiEnumDriverInfoW(set, ref dev, SPDIT_CLASSDRIVER, i, ref drv); i++) {
-        if (!string.Equals(HardwareId(set, ref dev, ref drv), "USB\\MS_COMP_WINUSB", StringComparison.OrdinalIgnoreCase)) continue;
+        string hw = HardwareId(set, ref dev, ref drv);
+        Models += drv.Description + " [" + hw + "]; ";
+        if (!string.Equals(hw, "USB\\MS_COMP_WINUSB", StringComparison.OrdinalIgnoreCase)) continue;
         if (!SetupDiSetSelectedDriverW(set, ref dev, ref drv)) return Fail("SetupDiSetSelectedDriver");
         bool reboot;
         if (!DiInstallDevice(IntPtr.Zero, set, ref dev, ref drv, 0, out reboot)) return Fail("DiInstallDevice");
@@ -145,11 +165,13 @@ public static class SpWinUsb {
 }
 '@
 
+  L "runs as $([SpWinUsb]::Machine())"
   $inf = Join-Path ([Environment]::GetFolderPath('Windows')) 'INF\winusb.inf'
   $rc = 0
   foreach ($d in $devs) {
     if ((Service $d.InstanceId) -eq 'WinUSB') { L 'already on WinUSB'; continue }
     $why = [SpWinUsb]::Install($d.InstanceId, $inf)
+    L "models in winusb.inf: $([SpWinUsb]::Models)"
     if ($why) { L "install failed: $why"; $rc = 4; continue }
     $svc = ''
     for ($i = 0; $i -lt 30 -and $svc -ne 'WinUSB'; $i++) { Start-Sleep -Seconds 1; $svc = Service $d.InstanceId }

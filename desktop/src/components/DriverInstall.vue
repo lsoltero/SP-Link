@@ -47,7 +47,7 @@ export default class DriverInstall extends Vue {
   }
 
   byHand() {
-    open('https://lights0123.com/n-link/#windows');
+    open('https://github.com/lsoltero/SP-Link/blob/starpilot/docs/windows-driver.md');
   }
 }
 </script>

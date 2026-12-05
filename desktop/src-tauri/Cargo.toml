@@ -24,6 +24,11 @@ hashbrown = "0.11"
 # Already in the build through tauri; same version and features, for the OS download.
 attohttpc = { version = "0.17", features = ["json", "form"] }
 
+# Windows only: to start PowerShell as native ARM64 on an ARM PC (src/driver.rs). Already in the
+# build through Tauri, same version.
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3.9", features = ["processthreadsapi", "winbase", "synchapi", "handleapi", "winnt", "minwindef"] }
+
 [build-dependencies]
 tauri-build = { version = "1.0.0-beta.4" }
 

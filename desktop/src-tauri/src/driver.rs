@@ -244,7 +244,12 @@ mod imp {
 
   /// Run a PowerShell script as administrator (one Windows prompt) and return its exit code.
   /// The script goes as -EncodedCommand, so no quoting, and execution policies (which apply to
-  /// script files) do not stop it. powershell.exe is Windows' own, native on Intel and ARM.
+  /// script files) do not stop it.
+  ///
+  /// powershell.exe is Windows' own. On an ARM PC it can run natively or as x64, and a process
+  /// started from SP-Link (x64, emulated there) ran as x64: its SetupAPI then found no WinUSB
+  /// model in winusb.inf, which has ARM64 sections only (seen 2026-12-05). So on ARM the outer
+  /// PowerShell is started as native ARM64, and the administrator one it starts follows it.
   fn run_elevated_powershell(script: &str) -> Result<i32, SerializedError> {
     let encoded = super::base64_utf16le(script);
     let outer = format!(
@@ -253,11 +258,115 @@ mod imp {
        exit $p.ExitCode }} catch {{ exit {} }}",
       encoded, CANCELLED
     );
+    if windows_on_arm() {
+      match native::run_arm64_powershell(&outer) {
+        Ok(code) => return Ok(code),
+        Err(e) => crate::applog::line(&format!(
+          "could not start PowerShell as native ARM64 ({}): starting it as SP-Link is",
+          e
+        )),
+      }
+    }
     let status = Command::new("powershell.exe")
       .args(&["-NoProfile", "-NonInteractive", "-Command", &outer])
       .creation_flags(CREATE_NO_WINDOW)
       .status()?;
     Ok(status.code().unwrap_or(-1))
+  }
+
+  /// Starting a process as native ARM64 from x64 SP-Link (Windows 11 on ARM).
+  mod native {
+    use std::mem::{size_of, zeroed};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+
+    use winapi::shared::minwindef::{DWORD, FALSE};
+    use winapi::um::handleapi::CloseHandle;
+    use winapi::um::processthreadsapi::{
+      CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+      InitializeProcThreadAttributeList, UpdateProcThreadAttribute, LPPROC_THREAD_ATTRIBUTE_LIST,
+      PROCESS_INFORMATION,
+    };
+    use winapi::um::synchapi::WaitForSingleObject;
+    use winapi::um::winbase::{
+      CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT, INFINITE, STARTUPINFOEXW,
+    };
+    use winapi::um::winnt::IMAGE_FILE_MACHINE_ARM64;
+
+    /// ProcThreadAttributeValue(25, FALSE, TRUE, FALSE): the machine type to run a process as
+    /// (Windows 11). Not in winapi 0.3.
+    const PROC_THREAD_ATTRIBUTE_MACHINE_TYPE: usize = 0x0002_0019;
+
+    fn wide(s: &str) -> Vec<u16> {
+      std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    /// Run Windows' PowerShell as native ARM64 with `-Command <script>`, wait, and return its
+    /// exit code. `script` must not contain a double quote.
+    pub fn run_arm64_powershell(script: &str) -> Result<i32, String> {
+      if script.contains('"') {
+        return Err("the script has a double quote".into());
+      }
+      let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+      let exe = format!("{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", root);
+      let app = wide(&exe);
+      let mut cmdline = wide(&format!(
+        "\"{}\" -NoProfile -NonInteractive -Command \"{}\"",
+        exe, script
+      ));
+      unsafe {
+        let mut size = 0;
+        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+        // usize-aligned, as the list holds pointers.
+        let mut list_buf = vec![0usize; (size + size_of::<usize>() - 1) / size_of::<usize>()];
+        let list = list_buf.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+        if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == FALSE {
+          return Err(format!("InitializeProcThreadAttributeList: {}", std::io::Error::last_os_error()));
+        }
+        let mut machine: u16 = IMAGE_FILE_MACHINE_ARM64;
+        let res = (|| {
+          if UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_MACHINE_TYPE,
+            &mut machine as *mut u16 as *mut _,
+            size_of::<u16>(),
+            null_mut(),
+            null_mut(),
+          ) == FALSE
+          {
+            return Err(format!("UpdateProcThreadAttribute: {}", std::io::Error::last_os_error()));
+          }
+          let mut si: STARTUPINFOEXW = zeroed();
+          si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as DWORD;
+          si.lpAttributeList = list;
+          let mut pi: PROCESS_INFORMATION = zeroed();
+          if CreateProcessW(
+            app.as_ptr(),
+            cmdline.as_mut_ptr(),
+            null_mut(),
+            null_mut(),
+            FALSE,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+            null_mut(),
+            null_mut(),
+            &mut si.StartupInfo,
+            &mut pi,
+          ) == FALSE
+          {
+            return Err(format!("CreateProcessW: {}", std::io::Error::last_os_error()));
+          }
+          WaitForSingleObject(pi.hProcess, INFINITE);
+          let mut code: DWORD = 0;
+          GetExitCodeProcess(pi.hProcess, &mut code);
+          CloseHandle(pi.hThread);
+          CloseHandle(pi.hProcess);
+          Ok(code as i32)
+        })();
+        DeleteProcThreadAttributeList(list);
+        res
+      }
+    }
   }
 }
 
