@@ -8,12 +8,12 @@
       <div class="bg-white rounded-lg shadow-xl p-6 w-96 max-w-full mx-4">
         <p class="font-bold">Use TI's driver again?</p>
         <p class="mt-2 text-sm text-gray-700">
-          SP-Link removes the driver it installed for the TI-Nspire CX, so that TI's own software
-          can see the calculator again. SP-Link then can't, until you install its driver again.
-          Windows asks for an administrator's permission.
+          SP-Link switches this calculator back to TI's driver, so that TI's own software can see
+          it again. SP-Link then can't, until you click Install driver again. Windows asks for an
+          administrator's permission.
         </p>
         <p v-if="working" class="mt-2 text-sm text-gray-700">
-          Removing the driver… If Windows asks whether to allow changes, answer Yes.
+          Switching the driver… If Windows asks whether to allow changes, answer Yes.
         </p>
         <p v-if="message" class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text">{{ message }}</p>
         <div class="flex justify-end mt-4">
@@ -29,7 +29,8 @@
 import {Component, Prop, Vue} from 'vue-property-decorator';
 import {invoke} from '@tauri-apps/api/tauri';
 
-// Shown on Windows for an original CX that SP-Link can use: the CX II needs no driver.
+// Shown on Windows for a calculator SP-Link can use when TI's driver for it is on the PC too
+// (src-tauri/src/driver.rs): switching back lets TI's own software see it.
 @Component
 export default class DriverRestore extends Vue {
   @Prop({type: String, required: true}) private dev!: string;
@@ -40,7 +41,8 @@ export default class DriverRestore extends Vue {
 
   async mounted() {
     try {
-      this.installed = await invoke('driver_installed') as boolean;
+      const [busNumber, address] = this.dev.split(':').map(Number);
+      this.installed = await invoke('driver_installed', {busNumber, address}) as boolean;
     } catch (e) {
       console.error(e);
     }

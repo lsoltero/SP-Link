@@ -39,7 +39,7 @@
               <template #actions>
                 <os-update :dev="selectedCalculator" :info="calculator.info"/>
                 <star-pilot-panel :dev="selectedCalculator"/>
-                <driver-restore v-if="isWindows && !calculator.isCxIi" :dev="selectedCalculator"/>
+                <driver-restore v-if="isWindows" :dev="selectedCalculator"/>
               </template>
             </calc-info>
           </div>

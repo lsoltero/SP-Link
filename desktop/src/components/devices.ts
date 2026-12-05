@@ -234,8 +234,8 @@ class Devices extends Vue implements GenericDevices {
         await this.enumerate();
     }
 
-    // Windows, original CX: install the WinUSB driver (src-tauri/src/driver.rs), or remove it
-    // so that TI's driver is used again. The calculator then comes back with the other driver,
+    // Windows: give a calculator Microsoft's WinUSB driver (src-tauri/src/driver.rs), or switch
+    // it back so that TI's driver is used again. The calculator then comes back with the other driver,
     // so look for it again for up to 20 s. Resolves to whether a calculator came back that
     // SP-Link can use (install) or that it no longer can (restore).
     async installDriver(dev: DevId | string): Promise<boolean> {
@@ -255,7 +255,7 @@ class Devices extends Vue implements GenericDevices {
         for (let i = 0; i < 20; i++) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             await this.enumerate().catch(console.error);
-            if (Object.values(this.devices).some(d => !d.isCxIi && d.needsDrivers === needsDrivers)) return true;
+            if (Object.values(this.devices).some(d => d.needsDrivers === needsDrivers)) return true;
         }
         return false;
     }

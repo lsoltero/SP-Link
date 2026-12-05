@@ -1,17 +1,20 @@
-//! The Windows driver for the original TI-Nspire CX.
+//! The Windows driver for a TI-Nspire that needs one.
 //!
-//! On Windows an original CX is bound to TI's own driver, which libusb cannot use, so SP-Link
-//! cannot open it (cmd::add_device marks it `needs_drivers`). The CX II needs no driver.
+//! On Windows an original CX (and a CX II on a PC with TI's software) is bound to TI's own
+//! driver, or to none, and libusb cannot use either, so SP-Link cannot open it
+//! (cmd::add_device marks it `needs_drivers`).
 //!
-//! `install_driver` installs Microsoft's WinUSB driver for the calculator, as Zadig does, with
-//! Zadig's own engine: wdi-simple.exe from libwdi (LGPL-3.0, https://github.com/pbatard/libwdi),
-//! which the Windows build puts beside SP-Link.exe. libwdi writes a driver package for the
-//! calculator's USB ID, signs it with a certificate it makes for that install (and whose private
-//! key it then destroys), and asks Windows for an administrator's permission to install it.
+//! `install_driver` gives the calculator Microsoft's generic WinUSB driver, the "WinUsb Device"
+//! of C:\Windows\INF\winusb.inf: part of Windows, signed by Microsoft, so no policy rejects it
+//! (SP-Link 1.0.0 used libwdi, whose self-signed driver Windows 11 refused). It is what Device
+//! Manager's Update driver > Let me pick > Universal Serial Bus devices > WinUsb Device does,
+//! done by winusb.ps1 in Windows' own PowerShell, as administrator (one Windows prompt).
+//! TI's driver stays on the PC.
 //!
-//! While WinUSB is installed, TI's own software cannot see the calculator. `restore_ti_driver`
-//! removes the package again (pnputil, with an administrator's permission), and Windows goes
-//! back to TI's driver if it is installed.
+//! While the calculator uses WinUSB, TI's own software cannot see it. `restore_ti_driver`
+//! removes the calculator's device entry so that Windows picks its best driver again: TI's, if
+//! it is on the PC. If Windows ever moves the calculator back to TI's driver by itself, SP-Link
+//! shows "Driver required" again and Install driver switches it again.
 //!
 //! On macOS and Linux none of this is needed: the commands only say so.
 
@@ -20,18 +23,21 @@ use tauri::{Runtime, Window};
 use crate::cmd::DevId;
 use crate::SerializedError;
 
-/// Whether Windows itself runs on an ARM processor (false elsewhere).
+/// Whether Windows itself runs on an ARM processor (false elsewhere). For the log.
 pub fn windows_on_arm() -> bool {
   imp::windows_on_arm()
 }
 
-/// Whether a libwdi WinUSB driver (SP-Link's or Zadig's) is installed for the original CX.
+/// Whether switching this calculator back to TI's driver means anything: TI's driver for it is
+/// on the PC, or SP-Link 1.0.0 left a libwdi package for it.
 #[tauri::command(async)]
-pub fn driver_installed() -> bool {
-  imp::installed_infs().map(|infs| !infs.is_empty()).unwrap_or(false)
+pub fn driver_installed(bus_number: u8, address: u8) -> bool {
+  product_id(bus_number, address)
+    .map(imp::can_restore)
+    .unwrap_or(false)
 }
 
-/// Install the WinUSB driver for this calculator. Returns once Windows has installed it.
+/// Give this calculator Microsoft's WinUSB driver. Returns once Windows has installed it.
 #[tauri::command(async)]
 pub fn install_driver<R: Runtime>(
   bus_number: u8,
@@ -55,18 +61,20 @@ pub fn install_driver<R: Runtime>(
   Ok(())
 }
 
-/// Remove the WinUSB driver, so that Windows uses TI's driver for the CX again.
+/// Have Windows pick this calculator's best driver again (TI's, if it is on the PC).
 #[tauri::command(async)]
 pub fn restore_ti_driver<R: Runtime>(
   bus_number: u8,
   address: u8,
   window: Window<R>,
 ) -> Result<(), SerializedError> {
-  let res = imp::restore();
+  let pid = product_id(bus_number, address)?;
+  let res = imp::restore(pid);
   crate::applog::line(&format!(
-    "restore_ti_driver {}:{}: {}",
+    "restore_ti_driver {}:{} PID {:04x}: {}",
     bus_number,
     address,
+    pid,
     match &res {
       Ok(()) => "ok".to_string(),
       Err(e) => format!("failed ({})", e.0),
@@ -86,7 +94,7 @@ fn product_id(bus_number: u8, address: u8) -> Result<u16, SerializedError> {
 }
 
 /// The calculator comes back with another driver: drop what SP-Link knew of it, so the next
-/// enumerate adds it afresh (perhaps at the same bus and address).
+/// look adds it afresh (perhaps at the same bus and address).
 fn forget<R: Runtime>(window: &Window<R>, bus_number: u8, address: u8) {
   crate::DEVICES.write().unwrap().remove(&(bus_number, address));
   if let Err(msg) = window.emit(
@@ -104,11 +112,11 @@ fn forget<R: Runtime>(window: &Window<R>, bus_number: u8, address: u8) {
 mod imp {
   use crate::SerializedError;
 
-  pub fn installed_infs() -> Result<Vec<String>, SerializedError> {
-    Ok(Vec::new())
+  pub fn windows_on_arm() -> bool {
+    false
   }
 
-  pub fn windows_on_arm() -> bool {
+  pub fn can_restore(_pid: u16) -> bool {
     false
   }
 
@@ -116,7 +124,7 @@ mod imp {
     Err("Only Windows needs a driver for the calculator.".into())
   }
 
-  pub fn restore() -> Result<(), SerializedError> {
+  pub fn restore(_pid: u16) -> Result<(), SerializedError> {
     Err("Only Windows needs a driver for the calculator.".into())
   }
 }
@@ -127,61 +135,18 @@ mod imp {
   use std::path::PathBuf;
   use std::process::Command;
 
-  use libnspire::{PID, VID};
+  use libnspire::VID;
 
   use crate::SerializedError;
 
   /// No console window for the helper processes.
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
   /// What libwdi writes at the top of every driver package (its winusb.inf.in), Zadig's too.
-  const LIBWDI_MARK: &str = "pete@akeo.ie";
+  const LIBWDI_MARK: &str = "PETE@AKEO.IE";
   /// Exit code for "the user said No to Windows' administrator prompt" (ERROR_CANCELLED).
   const CANCELLED: i32 = 1223;
-
-  fn hardware_id(pid: u16) -> String {
-    format!("VID_{:04X}&PID_{:04X}", VID, pid)
-  }
-
-  /// The installed copies (C:\Windows\INF\oem<N>.inf) of libwdi's driver packages for the
-  /// original CX. Reading them needs no administrator.
-  pub fn installed_infs() -> Result<Vec<String>, SerializedError> {
-    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-    let id = hardware_id(PID).to_ascii_uppercase();
-    let mut infs = Vec::new();
-    for entry in std::fs::read_dir(PathBuf::from(windir).join("INF"))? {
-      let entry = entry?;
-      let name = entry.file_name().to_string_lossy().to_string();
-      let lower = name.to_ascii_lowercase();
-      if !(lower.starts_with("oem") && lower.ends_with(".inf")) {
-        continue;
-      }
-      let text = match std::fs::read(entry.path()) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).to_ascii_uppercase(),
-        Err(_) => continue,
-      };
-      if text.contains(&LIBWDI_MARK.to_ascii_uppercase()) && text.contains(&id) {
-        infs.push(name);
-      }
-    }
-    infs.sort();
-    Ok(infs)
-  }
-
-  /// wdi-simple, beside SP-Link.exe. This Tauri's MSI installs a sidecar under its build name,
-  /// with the target triple; later Tauris drop the triple.
-  fn wdi_simple() -> Result<PathBuf, SerializedError> {
-    let exe = std::env::current_exe()?;
-    let dir = exe.parent().ok_or("SP-Link could not find its own folder.")?;
-    ["wdi-simple-x86_64-pc-windows-msvc.exe", "wdi-simple.exe"]
-      .iter()
-      .map(|name| dir.join(name))
-      .find(|path| path.is_file())
-      .ok_or_else(|| {
-        "This copy of SP-Link has no driver installer (wdi-simple). Install SP-Link again from \
-         its installer."
-          .into()
-      })
-  }
+  /// Switches the calculator's driver, as administrator: see the script's own notes.
+  const WINUSB_PS1: &str = include_str!("winusb.ps1");
 
   /// Whether Windows itself runs on an ARM processor. SP-Link is an x64 program, which Windows on
   /// ARM runs emulated and tells it is on AMD64, so ask the registry for the machine's own
@@ -200,92 +165,86 @@ mod imp {
       .unwrap_or(false)
   }
 
-  pub fn install(pid: u16) -> Result<(), SerializedError> {
-    // The driver package libwdi makes is signed with its own certificate, which Windows on ARM
-    // does not accept (it wants Microsoft's signature), and SP-Link's wdi-simple is built
-    // without libwdi's ARM part.
-    if windows_on_arm() {
-      return Err(
-        "SP-Link can't install this driver on Windows on ARM: this PC has an ARM processor. \
-         To use this TI-Nspire CX with SP-Link, use a Windows PC with an Intel or AMD \
-         processor, or a Mac. (A TI-Nspire CX II needs no driver and works here.)"
-          .into(),
-      );
-    }
-    let exe = wdi_simple()?;
-    let dir = std::env::temp_dir().join("SP-Link-driver");
-    let _ = std::fs::remove_dir_all(&dir);
-    let name = if pid == PID { "TI-Nspire CX" } else { "TI-Nspire" };
-    let out = Command::new(&exe)
-      .args(&["--name", name])
-      .args(&["--manufacturer", "Texas Instruments"])
-      .arg("--vid")
-      .arg(format!("0x{:04X}", VID))
-      .arg("--pid")
-      .arg(format!("0x{:04X}", pid))
-      // WinUSB
-      .args(&["--type", "0"])
-      .args(&["--inf", "ti_nspire_winusb.inf"])
-      .arg("--dest")
-      .arg(&dir)
-      // Wait up to two minutes for any installation Windows is already doing.
-      .args(&["--timeout", "120000"])
-      .creation_flags(CREATE_NO_WINDOW)
-      .output()?;
-    let _ = std::fs::remove_dir_all(&dir);
-    let code = out.status.code().unwrap_or(-99);
-    if code == 0 {
-      return Ok(());
-    }
-    let log = format!(
-      "{}{}",
-      String::from_utf8_lossy(&out.stdout),
-      String::from_utf8_lossy(&out.stderr)
-    );
-    let log = log.trim();
-    crate::applog::line(&format!("wdi-simple exited with {}:\n{}", code, log));
-    // libwdi.h's enum wdi_error.
-    let why = match code {
-      -14 => "The driver was not installed: Windows' administrator prompt was cancelled.".to_string(),
-      -15 => "Windows needs an administrator's permission to install the driver.".to_string(),
-      -9 | -7 => "Windows is busy installing another driver. Try again in a minute.".to_string(),
-      -4 => "The calculator was unplugged. Plug it back in and try again.".to_string(),
-      _ => format!(
-        "The driver could not be installed (libwdi error {}).{}{}",
-        code,
-        if log.is_empty() { "" } else { "\n\n" },
-        log
-      ),
+  /// The driver packages in Windows' store (C:\Windows\INF\oem<N>.inf) for this calculator's
+  /// USB ID, as (TI's or anyone's but libwdi's, libwdi's). Reading them needs no administrator.
+  fn packages_for(pid: u16) -> (bool, bool) {
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let id = format!("VID_{:04X}&PID_{:04X}", VID, pid);
+    let (mut other, mut libwdi) = (false, false);
+    let entries = match std::fs::read_dir(PathBuf::from(windir).join("INF")) {
+      Ok(entries) => entries,
+      Err(_) => return (false, false),
     };
-    Err(why.into())
+    for entry in entries.flatten() {
+      let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+      if !(name.starts_with("oem") && name.ends_with(".inf")) {
+        continue;
+      }
+      let text = match std::fs::read(entry.path()) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).to_ascii_uppercase(),
+        Err(_) => continue,
+      };
+      if text.contains(&id) {
+        if text.contains(LIBWDI_MARK) {
+          libwdi = true;
+        } else {
+          other = true;
+        }
+      }
+    }
+    (other, libwdi)
   }
 
-  pub fn restore() -> Result<(), SerializedError> {
-    let infs = installed_infs()?;
-    if infs.is_empty() {
-      return Err("SP-Link's driver is not installed, so Windows already uses TI's driver.".into());
-    }
-    // Run elevated: remove each package from the devices using it and from the driver store,
-    // then have Windows look for drivers again (and find TI's, if it is installed).
-    // pnputil: 0 is success, 3010 success but restart needed.
-    let names: Vec<String> = infs.iter().map(|i| format!("'{}'", i)).collect();
-    let script = format!(
-      "$rc = 0; foreach ($i in @({})) {{ pnputil /delete-driver $i /uninstall /force | Out-Null; \
-       if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {{ $rc = $LASTEXITCODE }} }}; \
-       pnputil /scan-devices | Out-Null; exit $rc",
-      names.join(",")
-    );
-    let code = run_elevated_powershell(&script)?;
-    match code {
+  pub fn can_restore(pid: u16) -> bool {
+    let (ti, libwdi) = packages_for(pid);
+    ti || libwdi
+  }
+
+  fn run_script(mode: &str, pid: u16) -> Result<i32, SerializedError> {
+    let script = super::compact_script(WINUSB_PS1)
+      .replace("__PID__", &format!("{:04X}", pid))
+      .replace("__MODE__", mode);
+    run_elevated_powershell(&script)
+  }
+
+  pub fn install(pid: u16) -> Result<(), SerializedError> {
+    let log = "SP-Link's log has the details (%LOCALAPPDATA%\\SP-Link\\sp-link.log).";
+    match run_script("install", pid)? {
       0 => Ok(()),
-      CANCELLED => Err("The driver was not removed: Windows' administrator prompt was cancelled.".into()),
-      _ => Err(format!("Windows could not remove the driver (pnputil error {}).", code).into()),
+      CANCELLED => {
+        Err("The driver was not installed: Windows' administrator prompt was cancelled.".into())
+      }
+      2 => Err("Windows doesn't see the calculator. Plug it back in and try again.".into()),
+      4 => Err(format!("Windows didn't install the driver. {}", log).into()),
+      5 => Err(
+        "The driver is installed, but the calculator isn't using it yet. Unplug it and plug it \
+         back in."
+          .into(),
+      ),
+      code => Err(format!("The driver could not be installed (code {}). {}", code, log).into()),
+    }
+  }
+
+  pub fn restore(pid: u16) -> Result<(), SerializedError> {
+    match run_script("restore", pid)? {
+      0 => Ok(()),
+      CANCELLED => Err(
+        "The driver was not changed: Windows' administrator prompt was cancelled.".into(),
+      ),
+      code => Err(
+        format!(
+          "Windows could not switch the driver (code {}). SP-Link's log has the details \
+           (%LOCALAPPDATA%\\SP-Link\\sp-link.log).",
+          code
+        )
+        .into(),
+      ),
     }
   }
 
   /// Run a PowerShell script as administrator (one Windows prompt) and return its exit code.
   /// The script goes as -EncodedCommand, so no quoting, and execution policies (which apply to
-  /// script files) do not stop it.
+  /// script files) do not stop it. powershell.exe is Windows' own, native on Intel and ARM.
   fn run_elevated_powershell(script: &str) -> Result<i32, SerializedError> {
     let encoded = super::base64_utf16le(script);
     let outer = format!(
@@ -300,6 +259,19 @@ mod imp {
       .status()?;
     Ok(status.code().unwrap_or(-1))
   }
+}
+
+/// A PowerShell script without its comment lines and indentation, to keep -EncodedCommand (the
+/// script as UTF-16 base64, on a command line) well inside Windows' 32767-character limit. Only whole
+/// comment lines go (PowerShell `#`, C# `//`), so code is unchanged.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn compact_script(script: &str) -> String {
+  script
+    .lines()
+    .map(str::trim)
+    .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 /// Base64 of the UTF-16LE text, what powershell -EncodedCommand takes.
@@ -330,5 +302,18 @@ mod tests {
     assert_eq!(super::base64_utf16le("exit 3"), "ZQB4AGkAdAAgADMA");
     assert_eq!(super::base64_utf16le("a"), "YQA=");
     assert_eq!(super::base64_utf16le("ab"), "YQBiAA==");
+  }
+
+  #[test]
+  fn winusb_script_fits_a_command_line() {
+    let script = super::compact_script(include_str!("winusb.ps1"));
+    assert!(!script.contains("are filled in first"));
+    assert!(script.contains("$mode = '__MODE__'"));
+    assert!(script.contains("public static string Install("));
+    // Each command line (the outer PowerShell's, and the administrator one Start-Process
+    // starts) holds the encoded script once, plus a few hundred characters: Windows allows
+    // 32767. Keep well clear of it (20012 when written).
+    let encoded = super::base64_utf16le(&script).len();
+    assert!(encoded < 24_000, "{} characters encoded", encoded);
   }
 }

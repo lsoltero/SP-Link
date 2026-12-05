@@ -48,7 +48,13 @@ int nspire_init(nspire_handle_t **ptr, libusb_device_handle *dev, bool is_cx2) {
 
 	if (!h->is_cx2) {
 		// Wait for an address request
-		if ( (ret = packet_recv(h, NULL)) )
+		// SP-Link: the calculator sends it when its USB link comes up. On Windows
+		// libusb cannot restart the link (see SP-LINK.md), so the first one may have
+		// gone unheard: wait for a repeat too, two reads of NSP_TIMEOUT (10 s).
+		int tries = 2;
+		while ( (ret = packet_recv(h, NULL)) == -NSPIRE_ERR_TIMEOUT && --tries )
+			;
+		if (ret)
 			goto error_free_usb;
 	}
 

@@ -11,8 +11,8 @@
     </p>
     <p v-if="message" class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text whitespace-pre-wrap">{{ message }}</p>
     <p class="mt-4 text-sm text-gray-600">
-      While this driver is installed, TI's own software can't see the calculator. SP-Link's
-      "TI driver" button switches it back.
+      The driver is Microsoft's, part of Windows. While the calculator uses it, TI's own
+      software can't see it: SP-Link's "TI driver" button switches it back.
     </p>
     <p class="mt-2 text-sm">
       <a href="#" class="text-blue-600" @click.prevent="byHand">Install it by hand instead</a>

@@ -14,7 +14,7 @@ SP-Link that was quit, never starts the handshake, and libnspire waited for it
 with ten 60-second reads. SP-Link said "not responding" after 20 s while
 libnspire held the calculator for over a minute (seen 2026-12-05, Windows 11).
 
-**What changed** (libnspire/src/cx2.cpp only):
+**What changed** (libnspire/src/cx2.cpp and init.c):
 
 - `readPacket` takes a timeout, still 60 s by default.
 - `assureReady` (the handshake) waits about 18 s in all, 1.5 s a read (up to 20
@@ -23,5 +23,9 @@ libnspire held the calculator for over a minute (seen 2026-12-05, Windows 11).
   in SP-Link's log, 2026-12-05): 18 s catches a repeat. A first try of 6 s often
   fell between repeats. When none comes, opening fails and SP-Link says to unplug
   the calculator and plug it back in.
+
+- `nspire_init` (init.c), for the original CX, waits for the calculator's address
+  request with two reads of 10 s instead of one, so a request repeated after one
+  that went unheard on Windows is still caught.
 
 Everything else is crates.io's 0.3.4.
