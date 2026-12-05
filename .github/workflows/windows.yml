@@ -141,7 +141,11 @@ jobs:
       - name: Start the app
         shell: pwsh
         run: |
-          $exe = Resolve-Path desktop/src-tauri/target/release/n-link.exe
+          # Tauri names the program after the product (SP-Link.exe); cargo, n-link.exe.
+          $exe = 'SP-Link.exe', 'n-link.exe' | ForEach-Object { Join-Path desktop/src-tauri/target/release $_ } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem desktop/src-tauri/target/release -Filter *.exe | Select-Object Name; throw 'no SP-Link.exe or n-link.exe' }
+          "starting $exe"
           $since = Get-Date
           $p = Start-Process $exe -PassThru
           Start-Sleep -Seconds 20
