@@ -20,6 +20,15 @@
                 instructions</a>
             </p>
           </div>
+          <div v-else-if="calculator && openError">
+            <h1 class="text-2xl">Can't open the calculator</h1>
+            <p class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text whitespace-pre-wrap">{{ openError }}</p>
+            <p class="mt-2 text-sm text-gray-700">
+              Check that it is on and showing its home screen. Then unplug it, plug it back in and
+              try again.
+            </p>
+            <button class="mt-4 open-button" :disabled="opening" @click="openSelected">Try again</button>
+          </div>
           <div v-else-if="calculator && !calculator.info" class="flex items-center justify-center h-full">
             <div class="lds-dual-ring"/>
           </div>
@@ -71,6 +80,9 @@ function sleep(ms: number) {
 })
 export default class Home extends Vue {
   selectedCalculator: string | null = null;
+  // Why the selected calculator could not be opened, shown instead of its panel.
+  openError: string | null = null;
+  opening = false;
 
   @Watch('$devices.hasEnumerated')
   onEnumerated() {
@@ -94,14 +106,28 @@ export default class Home extends Vue {
 
   @Watch('selectedCalculator')
   async onSelectCalculator(dev: string | null) {
+    this.openError = null;
     if (dev && !this.$devices.devices[dev].info && !this.$devices.devices[dev].needsDrivers) {
-      try {
-        await this.$devices.open(dev);
-      } catch (e) {
-        console.error(e);
-        this.selectedCalculator = null;
+      await this.openSelected();
+    }
+  }
+
+  // Open the selected calculator. If that fails it stays selected, with the reason and Try
+  // again, rather than being dropped without a word.
+  async openSelected() {
+    const dev = this.selectedCalculator;
+    if (!dev || this.opening) return;
+    this.openError = null;
+    this.opening = true;
+    try {
+      await this.$devices.open(dev);
+    } catch (e) {
+      console.error(e);
+      if (this.selectedCalculator === dev && this.$devices.devices[dev]) {
+        this.openError = typeof e === 'string' ? e : String(e);
       }
     }
+    this.opening = false;
   }
 
   get calculator() {
@@ -127,6 +153,18 @@ export default class Home extends Vue {
 </script>
 
 <style lang="scss" scoped>
+.open-button {
+  @apply bg-blue-500 text-white rounded px-6 py-2.5 font-bold;
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  &:focus {
+    outline: none;
+  }
+}
+
 // Stack the calculator's buttons (Refresh, Update OS, Register, Buy) full width.
 .calc-panel ::v-deep .button {
   display: block;
