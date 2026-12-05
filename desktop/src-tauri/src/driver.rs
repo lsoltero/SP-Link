@@ -154,7 +154,35 @@ mod imp {
     Ok(path)
   }
 
+  /// Whether Windows itself runs on an ARM processor. SP-Link is an x64 program, which Windows on
+  /// ARM runs emulated and tells it is on AMD64, so ask the registry for the machine's own
+  /// processor rather than reading this process's environment.
+  fn windows_on_arm() -> bool {
+    Command::new("reg")
+      .args(&[
+        "query",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        "/v",
+        "PROCESSOR_ARCHITECTURE",
+      ])
+      .creation_flags(CREATE_NO_WINDOW)
+      .output()
+      .map(|out| String::from_utf8_lossy(&out.stdout).to_ascii_uppercase().contains("ARM64"))
+      .unwrap_or(false)
+  }
+
   pub fn install(pid: u16) -> Result<(), SerializedError> {
+    // The driver package libwdi makes is signed with its own certificate, which Windows on ARM
+    // does not accept (it wants Microsoft's signature), and SP-Link's wdi-simple is built
+    // without libwdi's ARM part.
+    if windows_on_arm() {
+      return Err(
+        "SP-Link can't install this driver on Windows on ARM: this PC has an ARM processor. \
+         To use this TI-Nspire CX with SP-Link, use a Windows PC with an Intel or AMD \
+         processor, or a Mac. (A TI-Nspire CX II needs no driver and works here.)"
+          .into(),
+      );
+    }
     let exe = wdi_simple()?;
     let dir = std::env::temp_dir().join("SP-Link-driver");
     let _ = std::fs::remove_dir_all(&dir);

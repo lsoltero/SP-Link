@@ -61,9 +61,9 @@ jobs:
       # --- wdi-simple.exe: installs the WinUSB driver an original TI-Nspire CX
       # needs (src-tauri/src/driver.rs runs it). It is libwdi's example program,
       # Zadig's engine, built here from source the way libwdi's own CI builds it
-      # (.github/workflows/vs2022.yml at the same commit), but without ARM64,
-      # with Microsoft's WinUSB redistributables and the libusb0 / libusbK
-      # driver files it embeds.
+      # (.github/workflows/vs2022.yml at the same commit), cut down to what
+      # SP-Link uses: WinUSB only (Microsoft's redistributables, which it
+      # embeds), x64 only.
       # libwdi is LGPL-3.0: BUILD.txt names the source.
       - name: libwdi ${{ env.LIBWDI_TAG }} source
         uses: actions/checkout@v7
@@ -72,30 +72,34 @@ jobs:
           ref: ${{ env.LIBWDI_COMMIT }}
           path: libwdi
 
-      - name: libwdi's driver files
+      # Microsoft's WinUSB redistributables (WDK 8.0), the only driver files
+      # libwdi needs for WinUSB.
+      - name: WinUSB redistributables
         working-directory: libwdi
         shell: cmd
         run: |
           curl -fsSL "https://go.microsoft.com/fwlink/p/?LinkID=253170" -o wdk-redist.msi || exit /b 1
-          curl -fsSL https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.0/libusb-win32-bin-1.4.0.0.zip -o libusb0-redist.zip || exit /b 1
-          curl -fsSL https://github.com/mcuee/libusbk/releases/download/V3.1.0.0/libusbK-3.1.0.0-bin.7z -o libusbk-redist.7z || exit /b 1
           msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\wdk || exit /b 1
-          7z x libusb0-redist.zip >nul || exit /b 1
-          7z x libusbk-redist.7z >nul || exit /b 1
-          move libusb-win32* libusb0
-          move libusbK* libusbk
 
-      # SP-Link is x64 only, and windows-latest's Visual Studio has the VS 2022
-      # tools libwdi asks for (v143) for x86 and x64 but not ARM64: leave
-      # libwdi's ARM64 helper out (msvc/config.h's OPT_ARM, and the project
-      # libwdi_static builds with it), and build wdi-simple alone (examples\wdi-simple
-      # in the solution).
-      - name: libwdi without ARM64
+      # libwdi's msvc/config.h embeds every driver it can install, for x86, x64
+      # and ARM64. Leave out what SP-Link does not use:
+      #  - libusb0 and libusbK (LIBUSB0_DIR, LIBUSBK_DIR): SP-Link installs
+      #    WinUSB only, and libusbK 3.1's download has no x86 driver, which the
+      #    embedder stops on;
+      #  - ARM64 (OPT_ARM, and the helper project libwdi_static builds with it):
+      #    windows-latest's Visual Studio has the VS 2022 tools libwdi asks for
+      #    (v143) for x86 and x64 only, and Windows on ARM would not take
+      #    libwdi's self-signed driver anyway.
+      # Then build wdi-simple alone (examples\wdi-simple in the solution).
+      - name: libwdi for WinUSB on x64
         working-directory: libwdi
         run: |
-          sed -i 's|^#define OPT_ARM|// #define OPT_ARM|' msvc/config.h
+          sed -i -e 's|^#define OPT_ARM|// #define OPT_ARM|' \
+                 -e 's|^#define LIBUSB0_DIR|// #define LIBUSB0_DIR|' \
+                 -e 's|^#define LIBUSBK_DIR|// #define LIBUSBK_DIR|' msvc/config.h
           sed -i '/installer_arm64\.vcxproj/,/<\/ProjectReference>/d' libwdi/.msvc/libwdi_static.vcxproj
-          grep -n 'OPT_ARM' msvc/config.h
+          grep -nE 'OPT_ARM|LIBUSB0_DIR|LIBUSBK_DIR' msvc/config.h
+          if grep -nE '^#define (OPT_ARM|LIBUSB0_DIR|LIBUSBK_DIR)' msvc/config.h; then exit 1; fi
           if grep -n installer_arm64 libwdi/.msvc/libwdi_static.vcxproj; then exit 1; fi
 
       - uses: microsoft/setup-msbuild@v2
@@ -104,8 +108,8 @@ jobs:
         working-directory: libwdi
         shell: cmd
         env:
-          # As in libwdi's vs2022.yml: where the driver files above are.
-          BUILD_MACROS: '"WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""'
+          # As in libwdi's vs2022.yml, WinUSB's files only.
+          BUILD_MACROS: '"WDK_DIR=\"../wdk/Windows Kits/8.0\""'
         run: |
           for %%P in (Win32 x64) do (
             msbuild libwdi.sln /t:examples\wdi-simple /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
@@ -118,7 +122,7 @@ jobs:
         run: |
           mkdir -p desktop/src-tauri/bin
           cp libwdi/x64/Release/examples/wdi-simple.exe desktop/src-tauri/bin/wdi-simple-x86_64-pc-windows-msvc.exe
-          (cd libwdi && sha256sum wdk-redist.msi libusb0-redist.zip libusbk-redist.7z x64/Release/examples/wdi-simple.exe) | tee wdi-simple.sha256
+          (cd libwdi && sha256sum wdk-redist.msi x64/Release/examples/wdi-simple.exe) | tee wdi-simple.sha256
           node -e '
             const fs = require("fs"), f = "desktop/src-tauri/tauri.conf.json";
             const c = JSON.parse(fs.readFileSync(f, "utf8"));
@@ -165,7 +169,7 @@ jobs:
             echo
             echo "wdi-simple.exe (installs the TI-Nspire CX's WinUSB driver) is libwdi's"
             echo "example program, LGPL-3.0, built from https://github.com/pbatard/libwdi"
-            echo "${LIBWDI_TAG}, commit ${LIBWDI_COMMIT}. sha256 of it and of the files it embeds:"
+            echo "${LIBWDI_TAG}, commit ${LIBWDI_COMMIT}, WinUSB and x64 only. sha256 of it and of the WinUSB files it embeds:"
             cat wdi-simple.sha256
           } > out/BUILD.txt
           sha256sum out/*.msi
