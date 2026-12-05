@@ -85,6 +85,32 @@ pub fn restore_ti_driver<R: Runtime>(
   Ok(())
 }
 
+/// Restart the calculator's USB connection as unplugging it and plugging it back in would
+/// (pnputil /restart-device, as administrator): a calculator still connected to an earlier
+/// session then starts a new one (vendor/libnspire-sys/SP-LINK.md).
+#[tauri::command(async)]
+pub fn restart_device<R: Runtime>(
+  bus_number: u8,
+  address: u8,
+  window: Window<R>,
+) -> Result<(), SerializedError> {
+  let pid = product_id(bus_number, address)?;
+  let res = imp::restart(pid);
+  crate::applog::line(&format!(
+    "restart_device {}:{} PID {:04x}: {}",
+    bus_number,
+    address,
+    pid,
+    match &res {
+      Ok(()) => "ok".to_string(),
+      Err(e) => format!("failed ({})", e.0),
+    }
+  ));
+  res?;
+  forget(&window, bus_number, address);
+  Ok(())
+}
+
 fn product_id(bus_number: u8, address: u8) -> Result<u16, SerializedError> {
   let devices = crate::DEVICES.read().unwrap();
   let dev = devices
@@ -126,6 +152,10 @@ mod imp {
 
   pub fn restore(_pid: u16) -> Result<(), SerializedError> {
     Err("Only Windows needs a driver for the calculator.".into())
+  }
+
+  pub fn restart(_pid: u16) -> Result<(), SerializedError> {
+    Err("Unplug the calculator and plug it back in.".into())
   }
 }
 
@@ -235,6 +265,24 @@ mod imp {
         format!(
           "Windows could not switch the driver (code {}). SP-Link's log has the details \
            (%LOCALAPPDATA%\\SP-Link\\sp-link.log).",
+          code
+        )
+        .into(),
+      ),
+    }
+  }
+
+  pub fn restart(pid: u16) -> Result<(), SerializedError> {
+    match run_script("restart", pid)? {
+      0 => Ok(()),
+      CANCELLED => Err(
+        "The connection was not restarted: Windows' administrator prompt was cancelled.".into(),
+      ),
+      2 => Err("Windows doesn't see the calculator. Plug it back in.".into()),
+      code => Err(
+        format!(
+          "Windows could not restart the connection (code {}). Unplug the calculator and plug it \
+           back in.",
           code
         )
         .into(),

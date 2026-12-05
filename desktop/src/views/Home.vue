@@ -26,8 +26,16 @@
             <p class="mt-2 text-sm text-gray-700">
               Check that it is on and showing its home screen. Then unplug it, plug it back in and
               try again.
+              <template v-if="isWindows">
+                Or restart its connection from here (Windows asks for an administrator's permission).
+              </template>
             </p>
-            <button class="mt-4 open-button" :disabled="opening" @click="openSelected">Try again</button>
+            <button class="mt-4 open-button" :disabled="opening || restarting" @click="openSelected">Try again</button>
+            <button v-if="isWindows" class="mt-2 open-button gray" :disabled="opening || restarting"
+                    @click="restartConnection">Restart the connection</button>
+            <p v-if="restarting" class="mt-2 text-sm text-gray-700">
+              Restarting… If Windows asks whether to allow changes, answer Yes.
+            </p>
           </div>
           <div v-else-if="calculator && !calculator.info" class="flex flex-col items-center justify-center h-full text-center">
             <div class="lds-dual-ring"/>
@@ -57,6 +65,7 @@
 <script lang="ts">
 import {Component, Vue, Watch} from 'vue-property-decorator';
 import {open} from '@tauri-apps/api/shell';
+import {invoke} from '@tauri-apps/api/tauri';
 import CalcInfo from 'n-link-core/components/CalcInfo.vue';
 import FileBrowser from 'n-link-core/components/FileBrowser.vue';
 import DeviceSelect from "n-link-core/components/DeviceSelect.vue";
@@ -85,6 +94,7 @@ export default class Home extends Vue {
   // Why the selected calculator could not be opened, shown instead of its panel.
   openError: string | null = null;
   opening = false;
+  restarting = false;
   // Set once an open has taken 5 s: on Windows a CX II's handshake can take up to ~18 s.
   slowConnect = false;
 
@@ -146,6 +156,22 @@ export default class Home extends Vue {
     return this.selectedCalculator && this.$devices.devices[this.selectedCalculator]?.needsDrivers;
   }
 
+  // Windows: restart the selected calculator's USB connection, as a replug would
+  // (src-tauri/src/driver.rs). It then comes back as if plugged in, and opens.
+  async restartConnection() {
+    const dev = this.selectedCalculator;
+    if (!dev || this.restarting) return;
+    this.restarting = true;
+    try {
+      const [busNumber, address] = dev.split(':').map(Number);
+      await invoke('restart_device', {busNumber, address});
+    } catch (e) {
+      console.error(e);
+      if (this.selectedCalculator === dev) this.openError = typeof e === 'string' ? e : String(e);
+    }
+    this.restarting = false;
+  }
+
   get isLinux() {
     return navigator.platform.includes('Linux');
   }
@@ -163,6 +189,9 @@ export default class Home extends Vue {
 <style lang="scss" scoped>
 .open-button {
   @apply bg-blue-500 text-white rounded px-6 py-2.5 font-bold;
+  &.gray {
+    @apply bg-gray-400 text-gray-800;
+  }
   &:disabled {
     cursor: not-allowed;
     opacity: 0.5;

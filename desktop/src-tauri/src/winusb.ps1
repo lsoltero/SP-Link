@@ -3,7 +3,7 @@
 # driver.rs runs this as administrator (one Windows prompt), in Windows' own PowerShell, which
 # is native on Intel and ARM alike (SP-Link itself is an Intel program, emulated on ARM).
 # __PID__ and __MODE__ are filled in first. Exit codes: 0 done, 2 no such calculator plugged in,
-# 4 Windows refused the driver, 5 installed but not in use yet, 9 anything else. Each step is
+# 4 Windows refused the driver (or the restart), 5 installed but not in use yet, 9 anything else. Each step is
 # added to SP-Link's log. Never logs a device instance ID: it holds the calculator's serial.
 #
 #   install  Give every plugged-in calculator with this USB ID Microsoft's generic "WinUsb
@@ -12,6 +12,8 @@
 #            WinUsb Device does. The driver list is built on a device set with no class, so the
 #            WinUSB model is offered even while TI's driver (another class) has the calculator,
 #            and TI's driver package stays on the PC.
+#   restart  Restart the calculator's USB connection (pnputil /restart-device), as unplugging it
+#            and plugging it back in would: it then starts a new session.
 #   restore  Remove the calculator's device entry and have Windows look for drivers again: it
 #            picks its best match, TI's driver if it is on the PC. Also deletes the libwdi
 #            packages SP-Link 1.0.0 installed.
@@ -46,6 +48,15 @@ try {
   }
 
   if ($devs.Count -eq 0) { L 'no such calculator plugged in'; exit 2 }
+
+  if ($mode -eq 'restart') {
+    foreach ($d in $devs) {
+      pnputil /restart-device $d.InstanceId | Out-Null
+      L "restarted the calculator (pnputil $LASTEXITCODE)"
+      if ($LASTEXITCODE -ne 0) { exit 4 }
+    }
+    exit 0
+  }
 
   Add-Type -TypeDefinition @'
 using System;
