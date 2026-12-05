@@ -66,6 +66,8 @@ export interface GenericDevices {
     uploadPaths?(dev: DevId | string, path: string, srcs: string[]): Promise<{ skipped: string[] }>;
     promptUploadFiles(dev: DevId | string, path: string): Promise<void>;
     uploadOs(dev: DevId | string, filter: string): Promise<void>;
+    // Optional, desktop only: install the OS file at `src` on the computer.
+    uploadOsPath?(dev: DevId | string, src: string): Promise<void>;
     uploadOsFile(dev: DevId | string, file: File): Promise<void>;
     downloadFiles(dev: DevId | string, files: [string, number][]): Promise<void>;
     delete(dev: DevId | string, files: FileInfo[]): Promise<void>;

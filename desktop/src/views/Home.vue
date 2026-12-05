@@ -23,8 +23,9 @@
             <div class="lds-dual-ring"/>
           </div>
           <div v-else-if="calculator && calculator.info" class="calc-panel">
-            <calc-info :info="calculator.info" :dev="selectedCalculator">
+            <calc-info :info="calculator.info" :dev="selectedCalculator" :show-upload-os="false">
               <template #actions>
+                <os-update :dev="selectedCalculator" :info="calculator.info"/>
                 <star-pilot-panel :dev="selectedCalculator"/>
               </template>
             </calc-info>
@@ -47,6 +48,7 @@ import CalcInfo from 'n-link-core/components/CalcInfo.vue';
 import FileBrowser from 'n-link-core/components/FileBrowser.vue';
 import DeviceSelect from "n-link-core/components/DeviceSelect.vue";
 import StarPilotPanel from '@/components/StarPilotPanel.vue';
+import OsUpdate from '@/components/OsUpdate.vue';
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -56,6 +58,7 @@ function sleep(ms: number) {
   components: {
     DeviceSelect,
     StarPilotPanel,
+    OsUpdate,
     FileBrowser,
     CalcInfo,
   },

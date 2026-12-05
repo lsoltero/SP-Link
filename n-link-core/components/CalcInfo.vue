@@ -31,7 +31,7 @@
         Refresh
       </div>
     </button>
-    <button class="mt-4 button gray-button"
+    <button v-if="showUploadOs" class="mt-4 button gray-button"
             @click="nativeUpload ? $refs.upload.click() : $devices.uploadOs(dev, info.os_extension.split('.').pop())">
       Upload OS
     </button>
@@ -52,6 +52,8 @@ export default class FileView extends Vue {
   @Prop({type: Object, required: true}) private info!: Info;
   @Prop({type: String, required: true}) private dev!: string;
   @Prop({type: Boolean, default: false}) private nativeUpload!: boolean;
+  // An app that installs the OS itself can hide the manual Upload OS button.
+  @Prop({type: Boolean, default: true}) private showUploadOs!: boolean;
   refreshing = false;
 
   get error() {

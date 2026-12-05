@@ -17,6 +17,7 @@ use crate::cmd::{add_device, AddDevice, DevId, ProgressUpdate};
 
 mod cli;
 mod cmd;
+mod osupdate;
 
 pub enum DeviceState {
   Open(
@@ -729,6 +730,8 @@ fn main() {
     .invoke_handler(tauri::generate_handler![
       cmd::enumerate,
       cmd::plan_drop,
+      osupdate::os_target,
+      osupdate::download_os,
       invoked::open_device,
       invoked::close_device,
       invoked::update_device,

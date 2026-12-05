@@ -21,6 +21,8 @@ clap = "3.0.0-beta.2"
 indicatif = "0.15"
 libusb1-sys = { version = "0.4.2", features = [ "vendored" ] }
 hashbrown = "0.11"
+# Already in the build through tauri; same version and features, for the OS download.
+attohttpc = { version = "0.17", features = ["json", "form"] }
 
 [build-dependencies]
 tauri-build = { version = "1.0.0-beta.4" }

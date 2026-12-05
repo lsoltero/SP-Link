@@ -300,6 +300,11 @@ class Devices extends Vue implements GenericDevices {
         this.addToQueue(dev, {action: 'uploadOs', src});
     }
 
+    async uploadOsPath(dev: DevId | string, src: string) {
+        if (typeof dev !== 'string') dev = devToString(dev);
+        this.addToQueue(dev, {action: 'uploadOs', src});
+    }
+
     async downloadFiles(dev: DevId | string, files: [string, number][]) {
         if (typeof dev !== 'string') dev = devToString(dev);
         const dest = await openDialog({directory: true}) as string | null;
