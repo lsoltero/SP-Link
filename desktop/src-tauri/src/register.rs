@@ -61,13 +61,106 @@ fn check_chars(id: &str) -> String {
 fn reason_of(page: &str) -> Option<String> {
   let start = page.find("<p class=\"reason\">")? + "<p class=\"reason\">".len();
   let end = start + page[start..].find("</p>")?;
-  let text = page[start..end]
-    .replace("&lt;", "<")
-    .replace("&gt;", ">")
-    .replace("&quot;", "\"")
-    .replace("&#39;", "'")
-    .replace("&amp;", "&");
-  Some(text.trim().to_string())
+  Some(html_text(&page[start..end]))
+}
+
+/// The visible text of an HTML fragment, as a person reads it: tags dropped, entities decoded,
+/// white space collapsed. The server sits behind Cloudflare, whose Email Address Obfuscation
+/// replaces an email address in any HTML it serves with an element carrying the address
+/// encoded in `data-cfemail` (and "[email protected]" as its text): that element becomes the
+/// address again.
+fn html_text(html: &str) -> String {
+  let mut out = String::new();
+  let mut rest = html;
+  while let Some(lt) = rest.find('<') {
+    out.push_str(&rest[..lt]);
+    let from = &rest[lt..];
+    let gt = match from.find('>') {
+      Some(gt) => gt,
+      None => break,
+    };
+    let tag = &from[..=gt];
+    rest = &from[gt + 1..];
+    if let Some(email) = cloudflare_email(tag) {
+      out.push_str(&email);
+      // Skip the element's own text, up to its closing tag.
+      let close = format!("</{}", tag_name(tag));
+      if let Some(c) = rest.to_ascii_lowercase().find(&close) {
+        let closing = &rest[c..];
+        rest = closing.find('>').map_or("", |g| &closing[g + 1..]);
+      }
+    }
+  }
+  if !rest.contains('<') {
+    out.push_str(rest);
+  }
+  decode_entities(&out).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// "a" for `<a href=...>`.
+fn tag_name(tag: &str) -> String {
+  tag
+    .trim_start_matches('<')
+    .chars()
+    .take_while(|c| c.is_ascii_alphanumeric())
+    .collect::<String>()
+    .to_ascii_lowercase()
+}
+
+/// The address in a Cloudflare-protected element's `data-cfemail`: hex bytes, the first the
+/// key the others are XORed with.
+fn cloudflare_email(tag: &str) -> Option<String> {
+  let start = tag.find("data-cfemail=\"")? + "data-cfemail=\"".len();
+  let hex = &tag[start..start + tag[start..].find('"')?];
+  if hex.len() < 4 || hex.len() % 2 != 0 {
+    return None;
+  }
+  let bytes = (0..hex.len())
+    .step_by(2)
+    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+    .collect::<Option<Vec<u8>>>()?;
+  let key = bytes[0];
+  String::from_utf8(bytes[1..].iter().map(|b| b ^ key).collect()).ok()
+}
+
+/// `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;`, `&#160;` and `&#xA0;` to their
+/// characters; anything else stays as written.
+fn decode_entities(text: &str) -> String {
+  let mut out = String::new();
+  let mut rest = text;
+  while let Some(amp) = rest.find('&') {
+    out.push_str(&rest[..amp]);
+    let from = &rest[amp..];
+    let decoded = from.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
+      let name = &from[1..semi];
+      let c = match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some('\u{a0}'),
+        _ if name.starts_with("#x") || name.starts_with("#X") => {
+          u32::from_str_radix(&name[2..], 16).ok().and_then(char::from_u32)
+        }
+        _ if name.starts_with('#') => name[1..].parse().ok().and_then(char::from_u32),
+        _ => None,
+      };
+      c.map(|c| (c, semi))
+    });
+    match decoded {
+      Some((c, semi)) => {
+        out.push(c);
+        rest = &from[semi + 1..];
+      }
+      None => {
+        out.push('&');
+        rest = &from[1..];
+      }
+    }
+  }
+  out.push_str(rest);
+  out
 }
 
 /// Register StarPilot with `code` to the calculator whose ID is `id`, and download its
@@ -157,5 +250,22 @@ mod tests {
     let page = "<html><p class=\"reason\">That code is for a demo &amp; cannot.</p></html>";
     assert_eq!(reason_of(page).as_deref(), Some("That code is for a demo & cannot."));
     assert_eq!(reason_of("<html></html>"), None);
+    // Cloudflare's Email Address Obfuscation, as the server's refusal came back (2026-12-05).
+    let page = "<p class=\"reason\">This license is already registered on as many devices as \
+                it allows. To move it to this calculator, contact <a \
+                href=\"/cdn-cgi/l/email-protection\" class=\"__cf_email__\" \
+                data-cfemail=\"84ece1e8f4e0e1f7efc4f7f0e5f6f4e5f0ecaae7ebe9\">\
+                [email&#160;protected]</a>.</p>";
+    assert_eq!(
+      reason_of(page).as_deref(),
+      Some(
+        "This license is already registered on as many devices as it allows. To move it to \
+         this calculator, contact helpdesk@starpath.com."
+      )
+    );
+    assert_eq!(
+      reason_of("<p class=\"reason\">Write to <a href=\"mailto:x@y.z\">us</a>&nbsp;&#39;now&#x27;.</p>").as_deref(),
+      Some("Write to us 'now'.")
+    );
   }
 }
