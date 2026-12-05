@@ -20,6 +20,11 @@ use tauri::{Runtime, Window};
 use crate::cmd::DevId;
 use crate::SerializedError;
 
+/// Whether Windows itself runs on an ARM processor (false elsewhere).
+pub fn windows_on_arm() -> bool {
+  imp::windows_on_arm()
+}
+
 /// Whether a libwdi WinUSB driver (SP-Link's or Zadig's) is installed for the original CX.
 #[tauri::command(async)]
 pub fn driver_installed() -> bool {
@@ -34,7 +39,18 @@ pub fn install_driver<R: Runtime>(
   window: Window<R>,
 ) -> Result<(), SerializedError> {
   let pid = product_id(bus_number, address)?;
-  imp::install(pid)?;
+  let res = imp::install(pid);
+  crate::applog::line(&format!(
+    "install_driver {}:{} PID {:04x}: {}",
+    bus_number,
+    address,
+    pid,
+    match &res {
+      Ok(()) => "ok".to_string(),
+      Err(e) => format!("failed ({})", e.0),
+    }
+  ));
+  res?;
   forget(&window, bus_number, address);
   Ok(())
 }
@@ -46,7 +62,17 @@ pub fn restore_ti_driver<R: Runtime>(
   address: u8,
   window: Window<R>,
 ) -> Result<(), SerializedError> {
-  imp::restore()?;
+  let res = imp::restore();
+  crate::applog::line(&format!(
+    "restore_ti_driver {}:{}: {}",
+    bus_number,
+    address,
+    match &res {
+      Ok(()) => "ok".to_string(),
+      Err(e) => format!("failed ({})", e.0),
+    }
+  ));
+  res?;
   forget(&window, bus_number, address);
   Ok(())
 }
@@ -80,6 +106,10 @@ mod imp {
 
   pub fn installed_infs() -> Result<Vec<String>, SerializedError> {
     Ok(Vec::new())
+  }
+
+  pub fn windows_on_arm() -> bool {
+    false
   }
 
   pub fn install(_pid: u16) -> Result<(), SerializedError> {
@@ -156,7 +186,7 @@ mod imp {
   /// Whether Windows itself runs on an ARM processor. SP-Link is an x64 program, which Windows on
   /// ARM runs emulated and tells it is on AMD64, so ask the registry for the machine's own
   /// processor rather than reading this process's environment.
-  fn windows_on_arm() -> bool {
+  pub fn windows_on_arm() -> bool {
     Command::new("reg")
       .args(&[
         "query",
@@ -213,7 +243,7 @@ mod imp {
       String::from_utf8_lossy(&out.stderr)
     );
     let log = log.trim();
-    eprintln!("wdi-simple exited with {}:\n{}", code, log);
+    crate::applog::line(&format!("wdi-simple exited with {}:\n{}", code, log));
     // libwdi.h's enum wdi_error.
     let why = match code {
       -14 => "The driver was not installed: Windows' administrator prompt was cancelled.".to_string(),

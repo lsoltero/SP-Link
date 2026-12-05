@@ -157,6 +157,11 @@ jobs:
           }
           Stop-Process -Id $p.Id -Force
           'ok: still running after 20 s'
+          # Its log (src-tauri/src/applog.rs) must exist and say it started.
+          $log = Join-Path $env:LOCALAPPDATA 'SP-Link\sp-link.log'
+          if (-not (Test-Path $log)) { throw "no log at $log" }
+          Get-Content $log
+          if (-not (Select-String -Path $log -Pattern 'started on windows' -Quiet)) { throw 'the log has no start line' }
 
       # Unpack the installer (an administrative install, nothing is installed)
       # and check that wdi-simple sits beside SP-Link.exe, where driver.rs

@@ -15,6 +15,7 @@ use tauri::{Runtime, Window};
 
 use crate::cmd::{add_device, AddDevice, DevId, ProgressUpdate};
 
+mod applog;
 mod cli;
 mod cmd;
 mod driver;
@@ -225,14 +226,29 @@ struct DeviceError {
 pub fn run_io<T: Send + 'static, R: Runtime>(
   window: &Window<R>,
   dev: DevId,
+  what: &'static str,
   timeout: Option<Duration>,
   io: impl FnOnce() -> Result<T, SerializedError> + Send + 'static,
 ) -> Result<T, SerializedError> {
   let (tx, rx) = std::sync::mpsc::channel();
   // A transfer (no timeout) marks the calculator busy while it runs.
   let busy = if timeout.is_none() { Some(BusyGuard::new(dev)) } else { None };
+  let start = std::time::Instant::now();
   std::thread::spawn(move || {
-    let _ = tx.send(io());
+    let res = io();
+    // Logged when the I/O ends, even after the window stopped waiting for it.
+    applog::line(&format!(
+      "{} {}:{} {} after {:.1} s",
+      what,
+      dev.bus_number,
+      dev.address,
+      match &res {
+        Ok(_) => "ok".to_string(),
+        Err(e) => format!("failed ({})", e.0),
+      },
+      start.elapsed().as_secs_f32()
+    ));
+    let _ = tx.send(res);
   });
   let res = match timeout {
     Some(t) => loop {
@@ -251,6 +267,14 @@ pub fn run_io<T: Send + 'static, R: Runtime>(
   match res {
     Ok(r) => r,
     Err(timed_out) => {
+      applog::line(&format!(
+        "{} {}:{} {} after {:.1} s",
+        what,
+        dev.bus_number,
+        dev.address,
+        if timed_out { "TIMED OUT, no answer" } else { "I/O thread stopped" },
+        start.elapsed().as_secs_f32()
+      ));
       let message = if timed_out {
         NOT_RESPONDING.to_string()
       } else {
@@ -314,6 +338,7 @@ fn watch_open_devices<R: Runtime>(window: Window<R>) {
         if devices.get(&key).map_or(false, |d| Arc::ptr_eq(&d.device, &device)) {
           devices.remove(&key);
           drop(devices);
+          applog::line(&format!("calculator {}:{} unplugged", key.0, key.1));
           if let Err(msg) = window.emit(
             "removeDevice",
             DevId {
@@ -363,7 +388,7 @@ mod invoked {
       bus_number,
       address,
     };
-    crate::run_io(&window, dev, Some(crate::QUICK_TIMEOUT), move || {
+    crate::run_io(&window, dev, "open_device", Some(crate::QUICK_TIMEOUT), move || {
       open_device_io(bus_number, address)
     })
   }
@@ -413,7 +438,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "update_device", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       let info = err_wrap(handle.info(), dev, &window)?;
@@ -433,7 +458,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "list_dir", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       let dir = err_wrap(handle.list_dir(&path), dev, &window)?;
@@ -465,7 +490,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "download_file", None, move || -> Result<_, SerializedError> {
       let (file, size) = path;
       let dest = PathBuf::from(dest);
       let handle = get_open_dev(&dev)?;
@@ -500,7 +525,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "upload_file", None, move || -> Result<_, SerializedError> {
       let file = PathBuf::from(src);
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
@@ -536,7 +561,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, None, move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "upload_os", None, move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       let mut buf = vec![];
@@ -562,7 +587,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "delete_file", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       err_wrap(handle.delete_file(&path), dev, &window)?;
@@ -582,7 +607,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "delete_dir", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       err_wrap(handle.delete_dir(&path), dev, &window)?;
@@ -602,7 +627,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "create_nspire_dir", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       err_wrap(handle.create_dir(&path), dev, &window)?;
@@ -623,7 +648,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "move_file", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       err_wrap(handle.move_file(&src, &dest), dev, &window)?;
@@ -644,7 +669,7 @@ mod invoked {
       address,
     };
     let win = window.clone();
-    crate::run_io(&win, dev, Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
+    crate::run_io(&win, dev, "copy", Some(crate::QUICK_TIMEOUT), move || -> Result<_, SerializedError> {
       let handle = get_open_dev(&dev)?;
       let handle = handle.lock().unwrap();
       err_wrap(handle.copy_file(&src, &dest), dev, &window)?;
@@ -696,6 +721,13 @@ fn main() {
   if cli::run() {
     return;
   }
+  applog::line(&format!(
+    "SP-Link {} started on {} {}{}",
+    env!("CARGO_PKG_VERSION"),
+    std::env::consts::OS,
+    std::env::consts::ARCH,
+    if driver::windows_on_arm() { " (Windows on ARM)" } else { "" }
+  ));
   let has_registered_callback = AtomicBool::new(false);
   let builder = tauri::Builder::default();
   #[cfg(target_os = "macos")]

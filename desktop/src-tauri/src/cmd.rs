@@ -65,6 +65,7 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
         .all(|d| d.bus_number() != k.0 || d.address() != k.1)
     })
     .for_each(|d| {
+      crate::applog::line(&format!("calculator {}:{} gone", (d.0).0, (d.0).1));
       if let Err(msg) = handle.emit(
         "removeDevice",
         DevId {
@@ -87,6 +88,14 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
       .into_iter()
       .filter_map(|dev| add_device(Arc::new(dev)).ok())
       .map(|dev| {
+        crate::applog::line(&format!(
+          "calculator {}:{} found: PID {:04x}, {}{}",
+          (dev.0).0,
+          (dev.0).1,
+          (dev.1).device.device_descriptor().map(|d| d.product_id()).unwrap_or(0),
+          (dev.1).name,
+          if (dev.1).needs_drivers { ", needs a driver" } else { "" }
+        ));
         let msg = AddDevice {
           dev: DevId {
             bus_number: (dev.0).0,

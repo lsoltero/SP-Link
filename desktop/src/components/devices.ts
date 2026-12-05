@@ -263,7 +263,10 @@ class Devices extends Vue implements GenericDevices {
     async open(dev: DevId | string) {
         if (typeof dev === 'string') dev = stringToDev(dev);
         const info = await invoke('open_device', {...dev});
-        this.$set(this.devices[devToString(dev)], 'info', info);
+        const device = this.devices[devToString(dev)];
+        this.$set(device, 'info', info);
+        // It answered: a "not responding" from an earlier try no longer holds.
+        if (device.error) this.$delete(device, 'error');
     }
 
     async close(dev: DevId | string) {
