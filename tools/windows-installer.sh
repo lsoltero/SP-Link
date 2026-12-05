@@ -39,20 +39,27 @@ if [ "${cmd}" = build ]; then
         echo "note: origin/${ref} is ${remote:0:12}, not this checkout's HEAD"
         echo "      $(git -C "${root}" rev-parse --short=12 HEAD); the runner builds origin's."
     fi
-    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "starting ${workflow} on ${ref} (${remote:0:12})"
-    gh workflow run "${workflow}" --repo "${repo}" --ref "${ref}"
-    # gh does not say which run it made: the newest dispatch on this ref
-    # created since we asked is it.
-    run=""
-    for _ in $(seq 1 30); do
-        run="$(gh run list --repo "${repo}" --workflow "${workflow}" --branch "${ref}" \
-                 --event workflow_dispatch --limit 5 --json databaseId,createdAt \
-                 --jq "[.[] | select(.createdAt >= \"${since}\")] | first | .databaseId // empty")"
-        [ -n "${run}" ] && break
-        sleep 2
-    done
-    [ -n "${run}" ] || { echo "error: the run did not appear within a minute" >&2; exit 1; }
+    # A push to starpilot starts a run by itself: that commit's run, if there
+    # is one, is waited for rather than a second one started.
+    run="$(gh run list --repo "${repo}" --workflow "${workflow}" --branch "${ref}" \
+             --commit "${remote}" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+    if [ -n "${run}" ]; then
+        echo "${workflow} is already building ${ref} at ${remote:0:12}"
+    else
+        since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "starting ${workflow} on ${ref} (${remote:0:12})"
+        gh workflow run "${workflow}" --repo "${repo}" --ref "${ref}"
+        # gh does not say which run it made: the newest dispatch on this ref
+        # created since we asked is it.
+        for _ in $(seq 1 30); do
+            run="$(gh run list --repo "${repo}" --workflow "${workflow}" --branch "${ref}" \
+                     --event workflow_dispatch --limit 5 --json databaseId,createdAt \
+                     --jq "[.[] | select(.createdAt >= \"${since}\")] | first | .databaseId // empty")"
+            [ -n "${run}" ] && break
+            sleep 2
+        done
+        [ -n "${run}" ] || { echo "error: the run did not appear within a minute" >&2; exit 1; }
+    fi
     echo "run ${run}: https://github.com/${repo}/actions/runs/${run}"
     echo "(a first build with nothing cached takes about 15-25 minutes)"
     gh run watch "${run}" --repo "${repo}" --interval 30 --exit-status >/dev/null || {

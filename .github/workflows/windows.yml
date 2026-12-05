@@ -1,7 +1,8 @@
 # Windows: build SP-Link's installer (an .msi) on a GitHub-hosted runner.
 #
-# Started by hand (make WinBuild, or Run workflow on GitHub); it never runs
-# by itself. The repository is public, so it runs on GitHub's own Windows
+# Runs on every push to starpilot, and by hand (Run workflow on GitHub, or
+# make WinBuild), which GitHub allows only once this file is on the default
+# branch, main. The repository is public, so it runs on GitHub's own Windows
 # runner, never a self-hosted one.
 #
 # The installer is UNSIGNED and is uploaded as an artifact only, named
@@ -10,6 +11,8 @@
 name: windows
 
 on:
+  push:
+    branches: [starpilot]
   workflow_dispatch:
 
 permissions:
