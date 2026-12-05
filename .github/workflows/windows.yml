@@ -88,7 +88,8 @@ jobs:
       # SP-Link is x64 only, and windows-latest's Visual Studio has the VS 2022
       # tools libwdi asks for (v143) for x86 and x64 but not ARM64: leave
       # libwdi's ARM64 helper out (msvc/config.h's OPT_ARM, and the project
-      # libwdi_static builds with it), and build wdi-simple alone.
+      # libwdi_static builds with it), and build wdi-simple alone (examples\wdi-simple
+      # in the solution).
       - name: libwdi without ARM64
         working-directory: libwdi
         run: |
@@ -107,7 +108,7 @@ jobs:
           BUILD_MACROS: '"WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""'
         run: |
           for %%P in (Win32 x64) do (
-            msbuild libwdi.sln /t:wdi-simple /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
+            msbuild libwdi.sln /t:examples\wdi-simple /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
           )
           dir x64\Release\examples\wdi-simple.exe || exit /b 1
 
