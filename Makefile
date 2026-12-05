@@ -20,9 +20,31 @@
 #   make help        every target, with a word on each
 
 VERSION := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' desktop/src-tauri/Cargo.toml | head -n 1)
+# **One app for both Macs** (ARCH=universal, the default): built for Apple
+# silicon and for Intel, then joined (tools/make-universal.sh). That needs
+# rustup and both targets of RUST_TOOLCHAIN (Homebrew's rust builds only for
+# this Mac); `brew install rustup` once, and `make app` installs the toolchain.
+# ARCH=native builds for this Mac only, with whatever cargo is on PATH: quicker,
+# for testing, never for a release.
+ARCH ?= universal
+RUST_TOOLCHAIN ?= 1.99.0
+RUSTUP_BIN ?= /opt/homebrew/opt/rustup/bin
+TAURI_OUT = desktop/src-tauri/target/$(1)/release/bundle/macos/SP-Link.app
+ifeq ($(ARCH),universal)
+APP     := build/universal/SP-Link.app
+else ifeq ($(ARCH),native)
 APP     := desktop/src-tauri/target/release/bundle/macos/SP-Link.app
+else
+$(error ARCH=$(ARCH): universal (the default) or native)
+endif
 DMG_DIR := build/dmg
 DMG     := $(DMG_DIR)/SP-Link-$(VERSION).dmg
+
+# StarPilot's manual goes in the disk image. It is in StarPilot for TI-Nspire's
+# repository, which is private, so it is read from that checkout and never
+# committed here.
+MANUAL ?= ../SPNspire/docs/manual-lyx/StarPilot-Nspire-Manual.pdf
+export MANUAL
 
 # Sourced before yarn if it exists: a checkout's own settings (on Luis's Mac,
 # the one that keeps the cargo, npm and yarn caches inside the checkout).
@@ -65,7 +87,8 @@ help:
 	@echo "SP-Link $(VERSION)"
 	@echo
 	@echo "  version        print the version (desktop/src-tauri/Cargo.toml)"
-	@echo "  app            the macOS release build: $(APP)"
+	@echo "  app            the macOS release build, for Apple silicon and Intel: $(APP)"
+	@echo "                 ARCH=native: this Mac only, quicker, for testing (here: ARCH=$(ARCH))"
 	@echo "  run            open it                       (a window on this screen)"
 	@echo "  clean          remove build/ (the disk images)"
 	@echo
@@ -96,7 +119,17 @@ version:
 # --- build -------------------------------------------------------------------
 
 app:
+ifeq ($(ARCH),universal)
+	@test -x "$(RUSTUP_BIN)/rustup" || { echo "error: no rustup in $(RUSTUP_BIN): brew install rustup (or make ARCH=native)" >&2; exit 1; }
+	$(WITH_ENV) export PATH="$(RUSTUP_BIN):$$PATH" RUSTUP_TOOLCHAIN=$(RUST_TOOLCHAIN) && \
+	  rustup toolchain install $(RUST_TOOLCHAIN) --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && \
+	  cd desktop && \
+	  yarn tauri:build -b app -t aarch64-apple-darwin && \
+	  yarn tauri:build --skipBundle -b app -t x86_64-apple-darwin
+	tools/make-universal.sh "$(call TAURI_OUT,aarch64-apple-darwin)" "$(call TAURI_OUT,x86_64-apple-darwin)" "$(APP)"
+else
 	$(WITH_ENV) cd desktop && yarn tauri:build -b app
+endif
 
 run:
 	open "$(APP)"

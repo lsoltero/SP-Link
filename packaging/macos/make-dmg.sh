@@ -8,8 +8,9 @@
 #
 # Writes <outdir>/SP-Link-<version>.dmg (the version is the app's
 # CFBundleShortVersionString). The volume, "SP-Link <version>", holds the app,
-# an Applications link, READ ME FIRST.txt and LICENSE.txt (the GPL), on the
-# StarPilot backdrop drawn by tools/dmg_background.py.
+# an Applications link, READ ME FIRST.txt, StarPilot Manual.pdf (MANUAL, the
+# manual's path) and LICENSE.txt (the GPL), on the StarPilot backdrop drawn by
+# tools/dmg_background.py.
 #
 # Adapted from RadarTrainer's packaging/macos/make-dmg.sh, which came from
 # StarPilot's and SPKeyGen's: the same signing order, backdrop fix and checks.
@@ -74,6 +75,20 @@ src_dirty=""
 echo "source:    ${src_branch:-a detached HEAD} at ${src_commit}${src_dirty}"
 # The app's own build time, to catch an image made from a stale app.
 echo "built:     $(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "${exe}")"
+# StarPilot's manual, from StarPilot for TI-Nspire's own repository (private,
+# so the PDF is never committed here). MANUAL names it; the Makefile sets it.
+manual="${MANUAL:-}"
+manual_name="StarPilot Manual.pdf"
+[ -n "${manual}" ] || { echo "error: no MANUAL: the path of StarPilot's manual PDF" >&2; exit 1; }
+[ -f "${manual}" ] || { echo "error: no manual at ${manual}" >&2; exit 1; }
+manual_from=""
+if git -C "$(dirname "${manual}")" rev-parse >/dev/null 2>&1; then
+    md="$(dirname "${manual}")"; mf="$(basename "${manual}")"
+    manual_from=", $(git -C "${md}" log -1 --format='%h %ad' --date=short -- "${mf}")"
+    [ -z "$(git -C "${md}" status --porcelain -- "${mf}")" ] || manual_from="${manual_from}, with uncommitted changes"
+fi
+echo "manual:    ${manual}${manual_from}"
+echo "           $(mdls -raw -name kMDItemTitle "${manual}" 2>/dev/null), $(mdls -raw -name kMDItemNumberOfPages "${manual}" 2>/dev/null) pages, sha256 $(shasum -a 256 "${manual}" | cut -c1-16)…"
 command -v create-dmg >/dev/null || {
     echo "error: create-dmg is not installed (brew install create-dmg)" >&2
     exit 1
@@ -146,6 +161,7 @@ fi
 UNSIGNED="${unsigned}" perl -pe "s/\@APP_NAME\@/${name}/g; s/\@VERSION\@/${version}/g; s/\@UNSIGNED\@\n/\$ENV{UNSIGNED}/g" \
     "${here}/READ ME FIRST.txt.in" > "${stage}/READ ME FIRST.txt"
 cp "${root}/LICENSE" "${stage}/LICENSE.txt"
+cp "${manual}" "${stage}/${manual_name}"
 
 staged_app="${stage}/${appname}"
 if [ -n "${identity}" ]; then
@@ -187,8 +203,9 @@ layout=(
     --icon-size 128
     --icon "${appname}" 160 268
     --app-drop-link 480 268
-    --icon "READ ME FIRST.txt" 240 440
-    --icon "LICENSE.txt" 400 440
+    --icon "READ ME FIRST.txt" 160 440
+    --icon "${manual_name}" 320 440
+    --icon "LICENSE.txt" 480 440
     --no-internet-enable
 )
 

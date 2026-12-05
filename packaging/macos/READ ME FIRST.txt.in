@@ -5,6 +5,8 @@ calculator's files, keeps its OS up to date and installs StarPilot.
 
 To install, drag @APP_NAME@ onto the Applications folder in this window.
 Then open it from your Applications folder and plug in the calculator.
+
+StarPilot Manual.pdf is the guide to StarPilot on the calculator.
 @UNSIGNED@
 @APP_NAME@ is free software under the GNU General Public License, version 3
 (LICENSE.txt). It is based on N-Link by Ben Schattinger. Its source code
