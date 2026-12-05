@@ -2,27 +2,33 @@
   <span>
     <button class="mt-4 button" title="Register StarPilot to this calculator and install it" @click="openRegister">Register</button>
     <button class="mt-4 button gray-button" title="Buy StarPilot from the Starpath store" @click="buy">Buy</button>
+    <p v-if="installed" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
+      StarPilot is registered to this calculator and is being sent to it. When the transfer
+      finishes, open StarPilot on the calculator.
+    </p>
 
     <div v-if="registerOpen" class="fixed inset-0 z-50 flex items-center justify-center overlay"
-         role="dialog" aria-modal="true" aria-label="Register StarPilot" @keydown.esc="registerOpen = false">
+         role="dialog" aria-modal="true" aria-label="Register StarPilot">
       <form class="bg-white rounded-lg shadow-xl p-6 w-96 max-w-full mx-4" @submit.prevent="register">
         <p class="font-bold">Register StarPilot</p>
         <p class="mt-2 text-sm text-gray-700">
-          Type the 16-digit licence code from your StarPilot purchase. SP-Link registers it to
-          {{ calcName }}, then downloads StarPilot and installs it.
+          Type the registration code from your StarPilot purchase email. SP-Link registers it to
+          this {{ calcName }}, then downloads StarPilot and installs it. Each code registers a
+          limited number of calculators.
         </p>
         <div class="flex mt-4 items-center">
           <input ref="code" v-model="code"
                  class="shadow appearance-none border rounded flex-grow py-2 px-3 text-gray-700 leading-tight tabular-nums focus:outline-none focus:shadow-outline"
-                 type="text" inputmode="numeric" autocomplete="off" spellcheck="false"
-                 placeholder="0000 0000 0000 0000" maxlength="23">
+                 type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                 placeholder="ABCD-EFGH-JKLM-NPQR" maxlength="23" :disabled="working">
           <a href="#" class="ml-3 text-sm text-blue-600 whitespace-no-wrap" @click.prevent="buy">Buy a code</a>
         </div>
-        <p v-if="code && !valid" class="mt-1 text-xs text-gray-600">{{ digits.length }} of 16 digits</p>
-        <p v-if="message" class="mt-2 p-2 rounded bg-yellow-100 text-yellow-900 text-sm select-text">{{ message }}</p>
+        <p v-if="code && !valid" class="mt-1 text-xs text-gray-600">{{ hint }}</p>
+        <p v-if="working" class="mt-2 text-sm text-gray-700">Registering and downloading StarPilot…</p>
+        <p v-if="message" class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text">{{ message }}</p>
         <div class="flex justify-end mt-4">
-          <button type="button" class="button gray-button mr-2" @click="registerOpen = false">Cancel</button>
-          <button type="submit" class="button" :disabled="!valid">Register</button>
+          <button type="button" class="button gray-button mr-2" :disabled="working" @click="registerOpen = false">Cancel</button>
+          <button type="submit" class="button" :disabled="!valid || working">Register</button>
         </div>
       </form>
     </div>
@@ -32,9 +38,12 @@
 <script lang="ts">
 import {Component, Prop, Vue} from 'vue-property-decorator';
 import {open} from '@tauri-apps/api/shell';
+import {invoke} from '@tauri-apps/api/tauri';
 
 // The StarPilot shopping cart page (the same page as StarPilot PC's Buy button).
 const BUY_URL = 'https://www.starpath.com/catalog/software/1893.htm';
+// A registration code's symbols (SPKeyGen's SPKG::Code): no I, O, 0 or 1.
+const CODE_SYMBOL = /[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]/;
 
 @Component
 export default class StarPilotPanel extends Vue {
@@ -42,17 +51,39 @@ export default class StarPilotPanel extends Vue {
   registerOpen = false;
   code = '';
   message = '';
+  working = false;
+  installed = false;
 
   get calcName() {
     return this.$devices.devices[this.dev]?.info?.name || 'this calculator';
   }
 
-  get digits() {
-    return this.code.replace(/\D/g, '');
+  // The code as typed, without spaces and dashes, upper case.
+  get symbols() {
+    return this.code.replace(/[\s-]/g, '').toUpperCase();
   }
 
   get valid() {
-    return this.digits.length === 16 && this.digits.length === this.code.replace(/[\s-]/g, '').length;
+    return this.symbols.length === 16 && [...this.symbols].every(c => CODE_SYMBOL.test(c));
+  }
+
+  get hint() {
+    const bad = [...this.symbols].find(c => !CODE_SYMBOL.test(c));
+    if (bad) return `"${bad}" isn't used in codes. They have letters and digits, but no I, O, 0 or 1.`;
+    return `${this.symbols.length} of 16 letters and digits`;
+  }
+
+  // Esc closes the dialog, wherever the focus is (not while it is working).
+  onKey(e: KeyboardEvent) {
+    if (this.registerOpen && !this.working && (e.key === 'Escape' || e.key === 'Esc')) this.registerOpen = false;
+  }
+
+  mounted() {
+    window.addEventListener('keydown', this.onKey);
+  }
+
+  beforeDestroy() {
+    window.removeEventListener('keydown', this.onKey);
   }
 
   buy() {
@@ -66,11 +97,31 @@ export default class StarPilotPanel extends Vue {
     this.$nextTick(() => (this.$refs.code as HTMLInputElement | undefined)?.focus());
   }
 
-  register() {
-    if (!this.valid) return;
-    // M6/INSTALL: send the calculator's ID and this code to the registration server, then
-    // download StarPilot and install it. Waiting on the server's details (nspire.cgi).
-    this.message = "Registration isn't connected to the server yet in this test build.";
+  // Register the code to this calculator and download its StarPilot.tns (one request to the
+  // StarPilot server), then send it to the calculator's top folder, replacing any StarPilot
+  // already there.
+  async register() {
+    if (!this.valid || this.working) return;
+    const id = this.$devices.devices[this.dev]?.info?.id;
+    if (!id) {
+      this.message = "SP-Link could not read this calculator's ID. Unplug it and plug it back in.";
+      return;
+    }
+    this.message = '';
+    this.working = true;
+    try {
+      const path = await invoke('register_starpilot', {code: this.symbols, id}) as string;
+      const files = await this.$devices.listDir(this.dev, '');
+      const old = files.find(f => !f.isDir && f.path.toLowerCase() === 'starpilot.tns');
+      if (old) await this.$devices.delete(this.dev, [{...old, path: `/${old.path}`}]);
+      await this.$devices.uploadPaths?.(this.dev, '', [path]);
+      this.registerOpen = false;
+      this.installed = true;
+    } catch (e) {
+      console.error(e);
+      this.message = typeof e === 'string' ? e : String(e);
+    }
+    this.working = false;
   }
 }
 </script>

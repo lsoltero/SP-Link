@@ -18,6 +18,7 @@ use crate::cmd::{add_device, AddDevice, DevId, ProgressUpdate};
 mod cli;
 mod cmd;
 mod osupdate;
+mod register;
 
 pub enum DeviceState {
   Open(
@@ -732,6 +733,7 @@ fn main() {
       cmd::plan_drop,
       osupdate::os_target,
       osupdate::download_os,
+      register::register_starpilot,
       invoked::open_device,
       invoked::close_device,
       invoked::update_device,
