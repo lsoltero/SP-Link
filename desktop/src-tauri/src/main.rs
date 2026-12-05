@@ -653,8 +653,8 @@ mod invoked {
   }
 }
 
-/// The StarPilot shopping cart page (the same page as StarPilot PC's Buy button).
-pub const BUY_URL: &str = "https://www.starpath.com/catalog/software/1893.htm";
+/// StarPilot in the Starpath store.
+pub const BUY_URL: &str = "https://store.starpath.com/products/starpilot-multi-platform-navigation-app";
 
 /// The macOS menu bar: the app menu (About, Buy, Hide, Quit), Edit (so copy and paste work in
 /// text fields) and Window. Other platforms keep a window without a menu bar.

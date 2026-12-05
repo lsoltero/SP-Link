@@ -40,8 +40,8 @@ import {Component, Prop, Vue} from 'vue-property-decorator';
 import {open} from '@tauri-apps/api/shell';
 import {invoke} from '@tauri-apps/api/tauri';
 
-// The StarPilot shopping cart page (the same page as StarPilot PC's Buy button).
-const BUY_URL = 'https://www.starpath.com/catalog/software/1893.htm';
+// StarPilot in the Starpath store (the SP-Link menu's Buy StarPilot… is the same page).
+const BUY_URL = 'https://store.starpath.com/products/starpilot-multi-platform-navigation-app';
 // A registration code's symbols (SPKeyGen's SPKG::Code): no I, O, 0 or 1.
 const CODE_SYMBOL = /[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]/;
 
