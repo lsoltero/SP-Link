@@ -74,6 +74,11 @@ export interface GenericDevices {
     createDir(dev: DevId | string, path: string): Promise<void>;
     copy(dev: DevId | string, src: string, dest: string): Promise<void>;
     move(dev: DevId | string, src: string, dest: string): Promise<void>;
+    // Optional, desktop on Windows only: install the WinUSB driver an original CX needs, or
+    // remove it so that TI's driver is used again. Resolve to whether the calculator came
+    // back with the other driver.
+    installDriver?(dev: DevId | string): Promise<boolean>;
+    restoreTiDriver?(dev: DevId | string): Promise<boolean>;
 }
 
 declare module 'vue/types/vue' {

@@ -34,6 +34,9 @@ jobs:
       # needs the legacy OpenSSL provider.
       NODE_OPTIONS: --openssl-legacy-provider
       RUST_VERSION: 1.99.0
+      # libwdi for wdi-simple.exe, the CX driver installer: v1.5.1 (Zadig 2.9).
+      LIBWDI_TAG: v1.5.1
+      LIBWDI_COMMIT: 9b23b82a2dd1cbffc16d46c212f92c6bf8c0c602
     steps:
       - uses: actions/checkout@v7
 
@@ -55,9 +58,78 @@ jobs:
       - name: Install the app's dependencies
         run: yarn install --frozen-lockfile
 
+      # --- wdi-simple.exe: installs the WinUSB driver an original TI-Nspire CX
+      # needs (src-tauri/src/driver.rs runs it). It is libwdi's example program,
+      # Zadig's engine, built here from source the way libwdi's own CI builds it
+      # (.github/workflows/vs2022.yml at the same commit), with Microsoft's WinUSB
+      # redistributables and the libusb0 / libusbK driver files it embeds.
+      # libwdi is LGPL-3.0: BUILD.txt names the source.
+      - name: libwdi ${{ env.LIBWDI_TAG }} source
+        uses: actions/checkout@v7
+        with:
+          repository: pbatard/libwdi
+          ref: ${{ env.LIBWDI_COMMIT }}
+          path: libwdi
+
+      - name: libwdi's driver files
+        working-directory: libwdi
+        shell: cmd
+        run: |
+          curl -fsSL "https://go.microsoft.com/fwlink/p/?LinkID=253170" -o wdk-redist.msi || exit /b 1
+          curl -fsSL https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.0/libusb-win32-bin-1.4.0.0.zip -o libusb0-redist.zip || exit /b 1
+          curl -fsSL https://github.com/mcuee/libusbk/releases/download/V3.1.0.0/libusbK-3.1.0.0-bin.7z -o libusbk-redist.7z || exit /b 1
+          msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\wdk || exit /b 1
+          7z x libusb0-redist.zip >nul || exit /b 1
+          7z x libusbk-redist.7z >nul || exit /b 1
+          move libusb-win32* libusb0
+          move libusbK* libusbk
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build wdi-simple.exe
+        working-directory: libwdi
+        shell: cmd
+        env:
+          # As in libwdi's vs2022.yml: where the driver files above are.
+          BUILD_MACROS: '"WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""'
+        run: |
+          for %%P in (Win32 x64) do (
+            msbuild libwdi.sln /m /p:Configuration=Release,Platform=%%P,BuildMacros=${{ env.BUILD_MACROS }} || exit /b 1
+          )
+          dir x64\Release\examples\wdi-simple.exe || exit /b 1
+
+      # A sidecar: Tauri installs it beside SP-Link.exe as wdi-simple.exe. Added
+      # to tauri.conf.json only here, as the Mac build has no such program.
+      - name: Put wdi-simple.exe in the app
+        run: |
+          mkdir -p desktop/src-tauri/bin
+          cp libwdi/x64/Release/examples/wdi-simple.exe desktop/src-tauri/bin/wdi-simple-x86_64-pc-windows-msvc.exe
+          (cd libwdi && sha256sum wdk-redist.msi libusb0-redist.zip libusbk-redist.7z x64/Release/examples/wdi-simple.exe) | tee wdi-simple.sha256
+          node -e '
+            const fs = require("fs"), f = "desktop/src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(f, "utf8"));
+            c.tauri.bundle.externalBin = ["bin/wdi-simple"];
+            fs.writeFileSync(f, JSON.stringify(c, null, 2));'
+          grep -n externalBin -A2 desktop/src-tauri/tauri.conf.json
+
       - name: Build the app and its installer
         working-directory: desktop
         run: yarn tauri:build -b msi
+
+      # Unpack the installer (an administrative install, nothing is installed)
+      # and check that wdi-simple.exe sits beside the app, where driver.rs looks.
+      - name: Check the installer has wdi-simple.exe
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
+          $dest = Join-Path $PWD 'msi-check'
+          $p = Start-Process msiexec.exe -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$dest`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec /a exited with $($p.ExitCode)" }
+          Get-ChildItem -Recurse $dest -File | ForEach-Object { $_.FullName.Substring($dest.Length) }
+          $wdi = Get-ChildItem -Recurse $dest -Filter wdi-simple.exe | Select-Object -First 1
+          $app = Get-ChildItem -Recurse $dest -Filter *.exe | Where-Object Name -ne 'wdi-simple.exe' | Select-Object -First 1
+          if (-not $wdi) { throw 'the installer has no wdi-simple.exe' }
+          if ($wdi.DirectoryName -ne $app.DirectoryName) { throw "wdi-simple.exe is in $($wdi.DirectoryName), the app in $($app.DirectoryName)" }
 
       - name: Name the installer
         id: installer
@@ -76,6 +148,11 @@ jobs:
             echo "built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}"
             echo "run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "tauri's name: $(basename "${msis[0]}")"
+            echo
+            echo "wdi-simple.exe (installs the TI-Nspire CX's WinUSB driver) is libwdi's"
+            echo "example program, LGPL-3.0, built from https://github.com/pbatard/libwdi"
+            echo "${LIBWDI_TAG}, commit ${LIBWDI_COMMIT}. sha256 of it and of the files it embeds:"
+            cat wdi-simple.sha256
           } > out/BUILD.txt
           sha256sum out/*.msi
           echo "name=SP-Link-${version}-Setup-unsigned" >> "$GITHUB_OUTPUT"

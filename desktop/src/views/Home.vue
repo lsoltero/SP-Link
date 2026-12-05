@@ -4,7 +4,8 @@
       <div class="flex-shrink-0 border-r w-64">
         <device-select :selected.sync="selectedCalculator"/>
         <div class="overflow-auto h-full px-4 py-4">
-          <div v-if="needsDrivers && !isLinux">
+          <driver-install v-if="needsDrivers && isWindows" :dev="selectedCalculator"/>
+          <div v-else-if="needsDrivers && !isLinux">
             <h1 class="text-3xl">Drivers required</h1>
             <p>The WinUSB driver is required to use this device.</p>
             <p class="text-center mt-2">
@@ -27,6 +28,7 @@
               <template #actions>
                 <os-update :dev="selectedCalculator" :info="calculator.info"/>
                 <star-pilot-panel :dev="selectedCalculator"/>
+                <driver-restore v-if="isWindows && !calculator.isCxIi" :dev="selectedCalculator"/>
               </template>
             </calc-info>
           </div>
@@ -49,6 +51,8 @@ import FileBrowser from 'n-link-core/components/FileBrowser.vue';
 import DeviceSelect from "n-link-core/components/DeviceSelect.vue";
 import StarPilotPanel from '@/components/StarPilotPanel.vue';
 import OsUpdate from '@/components/OsUpdate.vue';
+import DriverInstall from '@/components/DriverInstall.vue';
+import DriverRestore from '@/components/DriverRestore.vue';
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -59,6 +63,8 @@ function sleep(ms: number) {
     DeviceSelect,
     StarPilotPanel,
     OsUpdate,
+    DriverInstall,
+    DriverRestore,
     FileBrowser,
     CalcInfo,
   },
@@ -108,6 +114,10 @@ export default class Home extends Vue {
 
   get isLinux() {
     return navigator.platform.includes('Linux');
+  }
+
+  get isWindows() {
+    return navigator.platform.startsWith('Win');
   }
 
   installDrivers(platform = 'windows') {

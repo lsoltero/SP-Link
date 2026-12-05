@@ -75,6 +75,9 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
         eprintln!("{}", msg);
       }
     });
+  // A calculator that needed a driver is looked at afresh each time: it may have one now (SP-Link
+  // installed it, or Zadig did), or no longer (TI's driver is back). It is sent again either way.
+  map.retain(|_, d| !d.needs_drivers);
   let filtered: Vec<_> = devices
     .into_iter()
     .filter(|d| !map.contains_key(&(d.bus_number(), d.address())))

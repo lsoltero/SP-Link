@@ -17,6 +17,7 @@ use crate::cmd::{add_device, AddDevice, DevId, ProgressUpdate};
 
 mod cli;
 mod cmd;
+mod driver;
 mod osupdate;
 mod register;
 
@@ -731,6 +732,9 @@ fn main() {
     .invoke_handler(tauri::generate_handler![
       cmd::enumerate,
       cmd::plan_drop,
+      driver::driver_installed,
+      driver::install_driver,
+      driver::restore_ti_driver,
       osupdate::os_target,
       osupdate::download_os,
       register::register_starpilot,

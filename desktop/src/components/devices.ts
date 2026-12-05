@@ -234,6 +234,32 @@ class Devices extends Vue implements GenericDevices {
         await this.enumerate();
     }
 
+    // Windows, original CX: install the WinUSB driver (src-tauri/src/driver.rs), or remove it
+    // so that TI's driver is used again. The calculator then comes back with the other driver,
+    // so look for it again for up to 20 s. Resolves to whether a calculator came back that
+    // SP-Link can use (install) or that it no longer can (restore).
+    async installDriver(dev: DevId | string): Promise<boolean> {
+        if (typeof dev === 'string') dev = stringToDev(dev);
+        await invoke('install_driver', {...dev});
+        return await this.awaitDriverChange(false);
+    }
+
+    async restoreTiDriver(dev: DevId | string): Promise<boolean> {
+        if (typeof dev === 'string') dev = stringToDev(dev);
+        await this.close(dev).catch(console.error);
+        await invoke('restore_ti_driver', {...dev});
+        return await this.awaitDriverChange(true);
+    }
+
+    private async awaitDriverChange(needsDrivers: boolean): Promise<boolean> {
+        for (let i = 0; i < 20; i++) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            await this.enumerate().catch(console.error);
+            if (Object.values(this.devices).some(d => !d.isCxIi && d.needsDrivers === needsDrivers)) return true;
+        }
+        return false;
+    }
+
     async open(dev: DevId | string) {
         if (typeof dev === 'string') dev = stringToDev(dev);
         const info = await invoke('open_device', {...dev});
