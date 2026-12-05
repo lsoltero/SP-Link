@@ -388,18 +388,19 @@ static bool assureReady(struct nspire_handle *nsp_handle)
 
 	const int maxlen = sizeof(NNSEMessage) + 1472;
 	NNSEMessage * const message = reinterpret_cast<NNSEMessage*>(malloc(maxlen));
-	// SP-Link: the calculator starts this handshake when its USB link comes up, and libusb's
-	// reset (usb_get_device) restarts the link on macOS and Linux. On Windows with WinUSB it
-	// cannot: a calculator still connected to an earlier session never starts the handshake,
-	// and ten 60 s reads held it for ten minutes. Wait about 6 s, 1.5 s a read, so the app can
-	// soon say to unplug it and plug it back in. (gettimeofday, not std::chrono: this library
-	// is linked without the C++ runtime.)
+	// SP-Link: the calculator starts this handshake (an address request) when its USB link
+	// comes up, and repeats it about every 15 s until it is answered. libusb's reset
+	// (usb_get_device) restarts the link on macOS and Linux, so the request comes at once.
+	// On Windows with WinUSB it cannot, and the first request went unheard (nothing was
+	// reading yet): wait for a repeat, up to about 18 s, 1.5 s a read, rather than ten 60 s
+	// reads, which held the calculator for minutes when none came. (gettimeofday, not
+	// std::chrono: this library is linked without the C++ runtime.)
 	struct timeval start, now;
 	gettimeofday(&start, nullptr);
-	for(int i = 10; i-- && !nsp_handle->cx2_handshake_complete;)
+	for(int i = 20; i-- && !nsp_handle->cx2_handshake_complete;)
 	{
 		gettimeofday(&now, nullptr);
-		if(now.tv_sec - start.tv_sec >= 6)
+		if(now.tv_sec - start.tv_sec >= 18)
 			break;
 
 		if(!readPacket(handle, message, maxlen, 1500))

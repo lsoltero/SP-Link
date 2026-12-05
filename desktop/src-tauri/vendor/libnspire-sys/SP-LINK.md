@@ -17,8 +17,11 @@ libnspire held the calculator for over a minute (seen 2026-12-05, Windows 11).
 **What changed** (libnspire/src/cx2.cpp only):
 
 - `readPacket` takes a timeout, still 60 s by default.
-- `assureReady` (the handshake) waits about 6 s in all, 1.5 s a read. When no
-  handshake comes, opening fails in seconds and SP-Link says to unplug the
-  calculator and plug it back in, which restarts its link.
+- `assureReady` (the handshake) waits about 18 s in all, 1.5 s a read (up to 20
+  reads). The calculator sends its address request when plugged in, when nothing
+  is reading yet on Windows, and repeats it about every 15 s until answered (seen
+  in SP-Link's log, 2026-12-05): 18 s catches a repeat. A first try of 6 s often
+  fell between repeats. When none comes, opening fails and SP-Link says to unplug
+  the calculator and plug it back in.
 
 Everything else is crates.io's 0.3.4.

@@ -29,8 +29,10 @@
             </p>
             <button class="mt-4 open-button" :disabled="opening" @click="openSelected">Try again</button>
           </div>
-          <div v-else-if="calculator && !calculator.info" class="flex items-center justify-center h-full">
+          <div v-else-if="calculator && !calculator.info" class="flex flex-col items-center justify-center h-full text-center">
             <div class="lds-dual-ring"/>
+            <p class="mt-2 text-gray-700">Connecting to the calculator…</p>
+            <p v-if="slowConnect" class="mt-1 text-sm text-gray-600">This can take up to 20 seconds.</p>
           </div>
           <div v-else-if="calculator && calculator.info" class="calc-panel">
             <calc-info :info="calculator.info" :dev="selectedCalculator" :show-upload-os="false">
@@ -83,6 +85,8 @@ export default class Home extends Vue {
   // Why the selected calculator could not be opened, shown instead of its panel.
   openError: string | null = null;
   opening = false;
+  // Set once an open has taken 5 s: on Windows a CX II's handshake can take up to ~18 s.
+  slowConnect = false;
 
   @Watch('$devices.hasEnumerated')
   onEnumerated() {
@@ -119,6 +123,8 @@ export default class Home extends Vue {
     if (!dev || this.opening) return;
     this.openError = null;
     this.opening = true;
+    this.slowConnect = false;
+    const slow = setTimeout(() => (this.slowConnect = true), 5000);
     try {
       await this.$devices.open(dev);
     } catch (e) {
@@ -127,6 +133,8 @@ export default class Home extends Vue {
         this.openError = typeof e === 'string' ? e : String(e);
       }
     }
+    clearTimeout(slow);
+    this.slowConnect = false;
     this.opening = false;
   }
 

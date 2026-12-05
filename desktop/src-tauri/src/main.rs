@@ -176,6 +176,9 @@ fn get_open_dev(
 /// How long a quick command (list, delete, rename, info...) may wait for the calculator.
 /// Transfers have no limit: they can take minutes and report progress instead.
 pub const QUICK_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long opening a calculator may take. On Windows a CX II's handshake can take up to about
+/// 18 s (vendor/libnspire-sys/SP-LINK.md), which must not count as "not responding".
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 pub const NOT_RESPONDING: &str =
   "The calculator is not responding. Unplug it and plug it back in.";
 
@@ -498,7 +501,7 @@ mod invoked {
       bus_number,
       address,
     };
-    crate::run_io(&window, dev, "open_device", Some(crate::QUICK_TIMEOUT), move || {
+    crate::run_io(&window, dev, "open_device", Some(crate::OPEN_TIMEOUT), move || {
       open_device_io(bus_number, address)
     })
   }
