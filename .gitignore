@@ -23,3 +23,7 @@ pnpm-debug.log*
 *.sw?
 
 *.tns
+
+# Installers: disk images (make dmg) and the fetched Windows build (make WinSetup)
+/build/
+/Downloads/

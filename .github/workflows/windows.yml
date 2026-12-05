@@ -1,0 +1,85 @@
+# Windows: build SP-Link's installer (an .msi) on a GitHub-hosted runner.
+#
+# Started by hand (make WinBuild, or Run workflow on GitHub); it never runs
+# by itself. The repository is public, so it runs on GitHub's own Windows
+# runner, never a self-hosted one.
+#
+# The installer is UNSIGNED and is uploaded as an artifact only, named
+# SP-Link-<version>-Setup-unsigned. tools/windows-installer.sh (make WinSetup)
+# downloads it. SmartScreen will call the publisher unknown.
+name: windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The Mac's toolchain (work/env.sh there): Node 26 with webpack 4
+      # needs the legacy OpenSSL provider.
+      NODE_OPTIONS: --openssl-legacy-provider
+      RUST_VERSION: 1.99.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version
+
+      - name: yarn
+        run: |
+          command -v yarn >/dev/null || npm install -g yarn@1
+          yarn --version
+
+      - name: Install the app's dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Build the app and its installer
+        working-directory: desktop
+        run: yarn tauri:build -b msi
+
+      - name: Name the installer
+        id: installer
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' desktop/src-tauri/Cargo.toml | head -n 1)"
+          shopt -s nullglob
+          msis=(desktop/src-tauri/target/release/bundle/msi/*.msi)
+          if [ ${#msis[@]} -ne 1 ]; then
+            echo "expected one .msi, found ${#msis[@]}:" >&2
+            ls -R desktop/src-tauri/target/release/bundle >&2 || true
+            exit 1
+          fi
+          mkdir -p out
+          cp "${msis[0]}" "out/SP-Link-${version}-Setup.msi"
+          {
+            echo "built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}"
+            echo "run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "tauri's name: $(basename "${msis[0]}")"
+          } > out/BUILD.txt
+          sha256sum out/*.msi
+          echo "name=SP-Link-${version}-Setup-unsigned" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30

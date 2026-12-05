@@ -1,0 +1,16 @@
+@APP_NAME@ @VERSION@
+
+@APP_NAME@ connects a TI-Nspire CX or CX II to your Mac. It manages the
+calculator's files, keeps its OS up to date and installs StarPilot.
+
+To install, drag @APP_NAME@ onto the Applications folder in this window.
+Then open it from your Applications folder and plug in the calculator.
+@UNSIGNED@
+@APP_NAME@ is free software under the GNU General Public License, version 3
+(LICENSE.txt). It is based on N-Link by Ben Schattinger. Its source code
+is at https://github.com/lsoltero/SP-Link
+
+StarPilot is sold separately: https://www.starpath.com/catalog/software/1893.htm
+
+Starpath School of Navigation
+www.starpath.com
