@@ -37,7 +37,14 @@ export type Cmd = { id: number } & PartialCmd;
 
 // listVersion: bumped to make the file browser re-list the folder it shows.
 // error: shown to the user, e.g. when the calculator stops answering.
-export type Device = { name: string; isCxIi: boolean; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string; restarting?: boolean };
+// A TI-89 Titanium (src-tauri/src/ti89): what it says about itself, and its folders and
+// variables (typ 0x1F is a folder).
+export type Ti89Info = { name: string; osVersion: string; bootVersion: string; hwVersion: number; id: string; ramTotal: number; ramFree: number; flashTotal: number; flashFree: number; batteryOk: boolean };
+// A TI-89 transfer's progress: what it is, bytes done of total (0 while it isn't known), and what it is doing.
+export type Ti89Progress = { title: string; done: number; total: number; name: string };
+export type Ti89Entry = { folder: string; name: string; typ: number; size: number; archived: boolean; locked: boolean };
+
+export type Device = { name: string; isCxIi: boolean; isTi89?: boolean; ti89Info?: Ti89Info; ti89Progress?: Ti89Progress; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string; restarting?: boolean };
 
 // Files dragged from the computer onto the window (desktop): their paths.
 export type FileDropHandlers = { hover(paths: string[]): void; drop(paths: string[]): void; cancel(): void };

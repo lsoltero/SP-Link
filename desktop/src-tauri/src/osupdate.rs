@@ -120,7 +120,7 @@ pub fn download_os<R: Runtime>(
   Ok(dest.to_string_lossy().to_string())
 }
 
-fn download<R: Runtime>(
+pub(crate) fn download<R: Runtime>(
   url: &str,
   part: &PathBuf,
   window: &Window<R>,

@@ -37,10 +37,14 @@
               Restarting… If Windows asks whether to allow changes, answer Yes.
             </p>
           </div>
-          <div v-else-if="calculator && !calculator.info" class="flex flex-col items-center justify-center h-full text-center">
+          <div v-else-if="calculator && !calculator.info && !calculator.ti89Info" class="flex flex-col items-center justify-center h-full text-center">
             <div class="lds-dual-ring"/>
             <p class="mt-2 text-gray-700">Connecting to the calculator…</p>
             <p v-if="slowConnect" class="mt-1 text-sm text-gray-600">This can take up to 20 seconds.</p>
+          </div>
+          <div v-else-if="calculator && calculator.ti89Info" class="calc-panel">
+            <ti89-panel :dev="selectedCalculator"/>
+            <driver-restore v-if="isWindows" :dev="selectedCalculator"/>
           </div>
           <div v-else-if="calculator && calculator.info" class="calc-panel">
             <calc-info :info="calculator.info" :dev="selectedCalculator" :show-upload-os="false">
@@ -55,7 +59,8 @@
       </div>
       <div class="w-full">
         <div class="h-full">
-          <file-browser v-if="calculator && calculator.info" :dev="selectedCalculator"/>
+          <ti89-files v-if="calculator && calculator.ti89Info" :key="selectedCalculator" :dev="selectedCalculator"/>
+          <file-browser v-else-if="calculator && calculator.info" :dev="selectedCalculator"/>
         </div>
       </div>
     </div>
@@ -73,6 +78,8 @@ import StarPilotPanel from '@/components/StarPilotPanel.vue';
 import OsUpdate from '@/components/OsUpdate.vue';
 import DriverInstall from '@/components/DriverInstall.vue';
 import DriverRestore from '@/components/DriverRestore.vue';
+import Ti89Panel from '@/components/Ti89Panel.vue';
+import Ti89Files from '@/components/Ti89Files.vue';
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -85,6 +92,8 @@ function sleep(ms: number) {
     OsUpdate,
     DriverInstall,
     DriverRestore,
+    Ti89Panel,
+    Ti89Files,
     FileBrowser,
     CalcInfo,
   },
@@ -121,7 +130,8 @@ export default class Home extends Vue {
   @Watch('selectedCalculator')
   async onSelectCalculator(dev: string | null) {
     this.openError = null;
-    if (dev && !this.$devices.devices[dev].info && !this.$devices.devices[dev].needsDrivers) {
+    const d = dev ? this.$devices.devices[dev] : undefined;
+    if (dev && d && !d.info && !d.ti89Info && !d.needsDrivers) {
       await this.openSelected();
     }
   }

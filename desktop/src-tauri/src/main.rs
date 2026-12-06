@@ -21,12 +21,16 @@ mod cmd;
 mod driver;
 mod osupdate;
 mod register;
+mod ti89;
 
 pub enum DeviceState {
+  /// An open TI-Nspire.
   Open(
     Arc<Mutex<libnspire::Handle<GlobalContext>>>,
     libnspire::info::Info,
   ),
+  /// An open TI-89 Titanium (ti89.rs).
+  Ti89(Arc<Mutex<ti89::link::Link>>, ti89::link::Info),
   Closed,
 }
 
@@ -49,6 +53,10 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
     let is_cx_ii = device
       .device_descriptor()
       .map(|d| d.product_id() == PID_CX2)
+      .unwrap_or(false);
+    let is_ti89 = device
+      .device_descriptor()
+      .map(|d| d.product_id() == ti89::PID_TI89T)
       .unwrap_or(false);
     let device = Arc::new(device);
     std::thread::spawn(move || loop {
@@ -79,6 +87,7 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
               },
               name,
               is_cx_ii,
+              is_ti89,
               needs_drivers,
             },
           ) {
@@ -166,6 +175,7 @@ fn get_open_dev(
   if let Some(dev) = DEVICES.read().unwrap().get(&(dev.bus_number, dev.address)) {
     match &dev.state {
       DeviceState::Open(handle, _) => Ok(handle.clone()),
+      DeviceState::Ti89(..) => anyhow::bail!("Not a TI-Nspire"),
       DeviceState::Closed => anyhow::bail!("Device closed"),
     }
   } else {
@@ -324,7 +334,8 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       .iter()
       .filter(|d| {
         d.device_descriptor().map_or(false, |desc| {
-          desc.vendor_id() == VID && matches!(desc.product_id(), libnspire::PID | PID_CX2)
+          desc.vendor_id() == VID
+            && matches!(desc.product_id(), libnspire::PID | PID_CX2 | ti89::PID_TI89T)
         })
       })
       .collect();
@@ -397,6 +408,9 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       let is_cx_ii = device
         .device_descriptor()
         .map_or(false, |d| d.product_id() == PID_CX2);
+      let is_ti89 = device
+        .device_descriptor()
+        .map_or(false, |d| d.product_id() == ti89::PID_TI89T);
       let seen = *first_seen.entry(key).or_insert_with(std::time::Instant::now);
       let settled = seen.elapsed() >= Duration::from_secs(4);
       match crate::cmd::probe_device(Arc::new(device), settled) {
@@ -419,6 +433,7 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
             },
             name: dev.name.clone(),
             is_cx_ii,
+            is_ti89,
             needs_drivers: dev.needs_drivers,
           };
           // The frontend's own enumerate may have added it meanwhile: keep that one.
@@ -464,7 +479,7 @@ fn watch_open_devices<R: Runtime>(window: Window<R>) {
       .read()
       .unwrap()
       .iter()
-      .filter(|(_, d)| matches!(d.state, DeviceState::Open(..)))
+      .filter(|(_, d)| matches!(d.state, DeviceState::Open(..) | DeviceState::Ti89(..)))
       .map(|(k, d)| (*k, d.device.clone()))
       .collect();
     probes.retain(|k, _| open.iter().any(|(o, _)| o == k));
@@ -1045,6 +1060,18 @@ fn main() {
       driver::install_driver,
       driver::restore_ti_driver,
       driver::restart_device,
+      ti89::ti89_open,
+      ti89::ti89_info,
+      ti89::ti89_list,
+      ti89::ti89_download,
+      ti89::ti89_send,
+      ti89::ti89_delete,
+      ti89::ti89_new_folder,
+      ti89::ti89_register,
+      ti89::ti89_os_target,
+      ti89::ti89_download_os,
+      ti89::ti89_send_os,
+      ti89::ti89_os_file_version,
       osupdate::os_target,
       osupdate::download_os,
       register::register_starpilot,

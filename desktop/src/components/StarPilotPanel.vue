@@ -1,34 +1,56 @@
 <template>
   <span>
-    <button class="mt-4 button" title="Register StarPilot to this calculator and install it" @click="openRegister">Register</button>
+    <button class="mt-4 button" title="Register StarPilot to this calculator and install it" @click="openRegister">Register &amp; Install</button>
     <button class="mt-4 button gray-button" title="Buy StarPilot from the Starpath store" @click="buy">Buy</button>
-    <p v-if="installed" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
+    <p v-if="installed && isTi89 && legacy" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
+      StarPilot-89 is installed. On the calculator's HOME screen, type spsetup() and press
+      ENTER, then enter your original StarPilot-89 code on the calculator.
+    </p>
+    <p v-else-if="installed && isTi89" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
+      StarPilot-89 is registered to this calculator and installed. On the calculator's HOME
+      screen, type spsetup() and press ENTER.
+    </p>
+    <p v-else-if="installed" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
       StarPilot is registered to this calculator and is being sent to it. When the transfer
       finishes, open StarPilot on the calculator.
     </p>
 
     <div v-if="registerOpen" class="fixed inset-0 z-50 flex items-center justify-center overlay"
          role="dialog" aria-modal="true" aria-label="Register StarPilot">
-      <form class="bg-white rounded-lg shadow-xl p-6 w-96 max-w-full mx-4" @submit.prevent="register">
+      <form class="bg-white rounded-lg shadow-xl p-6 max-w-full mx-4" style="width: 30rem" @submit.prevent="register">
         <p class="font-bold">Register StarPilot</p>
-        <p class="mt-2 text-sm text-gray-700">
+        <p v-if="isTi89 && legacy" class="mt-2 text-sm text-gray-700">
+          SP-Link downloads StarPilot-89 and installs it on this {{ calcName }}. No new code is
+          needed: you enter your original StarPilot-89 code on the calculator, as before.
+        </p>
+        <p v-else class="mt-2 text-sm text-gray-700">
           Type the registration code from your StarPilot purchase email. SP-Link registers it to
           this {{ calcName }}, then downloads StarPilot and installs it. Each code registers a
           limited number of calculators.
         </p>
-        <div class="flex mt-4 items-center">
+        <p v-if="isTi89" class="mt-2 text-sm text-gray-700">
+          Put the calculator on its HOME screen first, and keep it there until SP-Link has sent
+          StarPilot-89.
+        </p>
+        <template v-if="!(isTi89 && legacy)">
           <input ref="code" v-model="code"
-                 class="shadow appearance-none border rounded flex-grow py-2 px-3 text-gray-700 leading-tight tabular-nums focus:outline-none focus:shadow-outline"
+                 class="mt-4 shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight tabular-nums focus:outline-none focus:shadow-outline"
                  type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"
                  placeholder="ABCD-EFGH-JKLM-NPQR" maxlength="23" :disabled="working">
-          <a href="#" class="ml-3 text-sm text-blue-600 whitespace-no-wrap" @click.prevent="buy">Buy a code</a>
-        </div>
-        <p v-if="code && !valid" class="mt-1 text-xs text-gray-600">{{ hint }}</p>
-        <p v-if="working" class="mt-2 text-sm text-gray-700">Registering and downloading StarPilot…</p>
+          <p v-if="code && !valid" class="mt-1 text-xs text-gray-600">{{ hint }}</p>
+        </template>
+        <label v-if="isTi89"
+               class="flex items-start mt-4 p-3 rounded border border-gray-300 bg-gray-100 text-base font-semibold cursor-pointer">
+          <input v-model="legacy" type="checkbox" class="legacy-box mr-3 flex-shrink-0" :disabled="working" @change="onLegacy">
+          <span>I have an original StarPilot-89 code (often on a label in the calculator's lid)</span>
+        </label>
+        <p v-if="working && !isTi89" class="mt-2 text-sm text-gray-700">Registering and downloading StarPilot…</p>
         <p v-if="message" class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text">{{ message }}</p>
         <div class="flex justify-end mt-4">
+          <button v-if="!(isTi89 && legacy)" type="button" class="button gray-button mr-2" :disabled="working"
+                  title="Buy StarPilot from the Starpath store" @click="buy">Buy a code</button>
           <button type="button" class="button gray-button mr-2" :disabled="working" @click="registerOpen = false">Cancel</button>
-          <button type="submit" class="button" :disabled="!valid || working">Register</button>
+          <button type="submit" class="button" :disabled="!ready || working">{{ isTi89 && legacy ? 'Install' : 'Register & Install' }}</button>
         </div>
       </form>
     </div>
@@ -53,9 +75,17 @@ export default class StarPilotPanel extends Vue {
   message = '';
   working = false;
   installed = false;
+  // TI-89: the user has an original StarPilot-89 code, typed into the calculator itself, so
+  // there is no code to register here: just install StarPilot-89.
+  legacy = false;
+
+  get isTi89() {
+    return !!this.$devices.devices[this.dev]?.isTi89;
+  }
 
   get calcName() {
-    return this.$devices.devices[this.dev]?.info?.name || 'this calculator';
+    const d = this.$devices.devices[this.dev];
+    return d?.info?.name || d?.ti89Info?.name || 'calculator';
   }
 
   // The code as typed, without spaces and dashes, upper case.
@@ -65,6 +95,11 @@ export default class StarPilotPanel extends Vue {
 
   get valid() {
     return this.symbols.length === 16 && [...this.symbols].every(c => CODE_SYMBOL.test(c));
+  }
+
+  // The dialog's button can go: a valid code, or nothing needed for a legacy TI-89 user.
+  get ready() {
+    return (this.isTi89 && this.legacy) || this.valid;
   }
 
   get hint() {
@@ -93,15 +128,22 @@ export default class StarPilotPanel extends Vue {
   openRegister() {
     this.code = '';
     this.message = '';
+    this.legacy = false;
     this.registerOpen = true;
     this.$nextTick(() => (this.$refs.code as HTMLInputElement | undefined)?.focus());
+  }
+
+  onLegacy() {
+    this.message = '';
+    if (!this.legacy) this.$nextTick(() => (this.$refs.code as HTMLInputElement | undefined)?.focus());
   }
 
   // Register the code to this calculator and download its StarPilot.tns (one request to the
   // StarPilot server), then send it to the calculator's top folder, replacing any StarPilot
   // already there.
   async register() {
-    if (!this.valid || this.working) return;
+    if (!this.ready || this.working) return;
+    if (this.isTi89) return this.registerTi89();
     const id = this.$devices.devices[this.dev]?.info?.id;
     if (!id) {
       this.message = "SP-Link could not read this calculator's ID. Unplug it and plug it back in.";
@@ -121,6 +163,27 @@ export default class StarPilotPanel extends Vue {
       console.error(e);
       this.message = typeof e === 'string' ? e : String(e);
     }
+    this.working = false;
+  }
+
+  // A TI-89 Titanium: the backend fetches the licence (splic.89y, from calc.cgi) and
+  // StarPilot-89, and sends them all; its progress shows in Ti89Files' progress dialog. A
+  // legacy user gets StarPilot-89 only.
+  async registerTi89() {
+    const device = this.$devices.devices[this.dev];
+    const [busNumber, address] = this.dev.split(':').map(Number);
+    this.message = '';
+    this.working = true;
+    try {
+      await invoke('ti89_register', {busNumber, address, code: this.symbols, legacy: this.legacy});
+      this.registerOpen = false;
+      this.installed = true;
+    } catch (e) {
+      console.error(e);
+      this.message = typeof e === 'string' ? e : String(e);
+    }
+    if (device?.ti89Progress) this.$delete(device, 'ti89Progress');
+    if (device) this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
     this.working = false;
   }
 }
@@ -145,5 +208,11 @@ export default class StarPilotPanel extends Vue {
 
 .gray-button {
   @apply bg-gray-400 text-gray-800;
+}
+
+.legacy-box {
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-top: 0.1rem;
 }
 </style>

@@ -26,7 +26,9 @@ pub fn probe_device(
   log: bool,
 ) -> rusb::Result<((u8, u8), Device)> {
   let descriptor = dev.device_descriptor()?;
-  if !(descriptor.vendor_id() == VID && matches!(descriptor.product_id(), PID | PID_CX2)) {
+  if !(descriptor.vendor_id() == VID
+    && matches!(descriptor.product_id(), PID | PID_CX2 | crate::ti89::PID_TI89T))
+  {
     return Err(rusb::Error::Other);
   }
 
@@ -56,10 +58,10 @@ pub fn probe_device(
         ));
       }
       (
-        if descriptor.product_id() == PID_CX2 {
-          "TI-Nspire CX II"
-        } else {
-          "TI-Nspire"
+        match descriptor.product_id() {
+          PID_CX2 => "TI-Nspire CX II",
+          crate::ti89::PID_TI89T => "TI-89 Titanium",
+          _ => "TI-Nspire",
         }
         .to_string(),
         needs_drivers,
@@ -132,6 +134,11 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
             .device_descriptor()
             .map(|d| d.product_id() == PID_CX2)
             .unwrap_or(false),
+          is_ti89: (dev.1)
+            .device
+            .device_descriptor()
+            .map(|d| d.product_id() == crate::ti89::PID_TI89T)
+            .unwrap_or(false),
           needs_drivers: (dev.1).needs_drivers,
         };
         map.insert(dev.0, dev.1);
@@ -148,6 +155,7 @@ pub struct AddDevice {
   pub dev: DevId,
   pub name: String,
   pub is_cx_ii: bool,
+  pub is_ti89: bool,
   pub needs_drivers: bool,
 }
 

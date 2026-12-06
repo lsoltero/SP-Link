@@ -19,7 +19,7 @@ const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const POLY: u16 = 0x233;
 
 /// The code as typed -> its 16 symbols, upper case, or None.
-fn normalize_code(code: &str) -> Option<String> {
+pub(crate) fn normalize_code(code: &str) -> Option<String> {
   let c: String = code
     .chars()
     .filter(|c| !c.is_whitespace() && *c != '-')
@@ -58,7 +58,7 @@ fn check_chars(id: &str) -> String {
 }
 
 /// The text of the reply page's `<p class="reason">`, if it has one.
-fn reason_of(page: &str) -> Option<String> {
+pub(crate) fn reason_of(page: &str) -> Option<String> {
   let start = page.find("<p class=\"reason\">")? + "<p class=\"reason\">".len();
   let end = start + page[start..].find("</p>")?;
   Some(html_text(&page[start..end]))
