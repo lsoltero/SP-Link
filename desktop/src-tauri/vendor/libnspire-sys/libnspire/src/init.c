@@ -34,6 +34,7 @@ int nspire_init(nspire_handle_t **ptr, libusb_device_handle *dev, bool is_cx2) {
 		goto error;
 
 	h->is_cx2 = is_cx2;
+	h->cx2_pending_count = 0;
 	if ( (ret = usb_get_device(&h->device, dev)) ) {
 		goto error;
 	}
@@ -77,6 +78,8 @@ error:
 }
 
 void nspire_free(nspire_handle_t *ptr) {
+	for (int i = 0; i < ptr->cx2_pending_count; i++)
+		free(ptr->cx2_pending[i]);
 	usb_free_device(&ptr->device);
 	free(ptr);
 }

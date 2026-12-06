@@ -1,8 +1,8 @@
 <template>
   <span>
     <p v-if="restarting" class="mt-4 p-3 rounded bg-blue-100 text-blue-900 text-sm">
-      The calculator is installing its new OS and will restart. Keep it plugged in: SP-Link
-      reconnects when it is back.
+      The OS has been sent. <b>On the calculator, press OK</b> to install it. The calculator
+      then installs it and restarts. Keep it plugged in: SP-Link reconnects when it is back.
     </p>
     <button v-if="older && !busy && !restarting" class="mt-4 button" @click="ask">Update OS</button>
     <button v-if="showUpload" class="mt-4 button gray-button" @click="uploadFromFile">Upload OS</button>
@@ -50,6 +50,24 @@
         </div>
       </div>
     </div>
+
+    <div v-if="state === 'sent'" class="fixed inset-0 z-50 flex items-center justify-center overlay"
+         role="dialog" aria-modal="true" aria-label="Press OK on the calculator">
+      <div class="bg-white rounded-lg shadow-xl p-6 w-96 max-w-full mx-4">
+        <p class="font-bold">Press OK on the calculator</p>
+        <p class="mt-2 text-base">
+          The OS has been sent. The calculator now asks whether to install it:
+          <b>press OK on the calculator</b> (or enter) to go ahead.
+        </p>
+        <p class="mt-2 text-sm text-gray-700">
+          The calculator then installs the OS and restarts, which takes a few minutes. Keep it
+          plugged in: SP-Link reconnects when it is back.
+        </p>
+        <div class="flex justify-end mt-4">
+          <button class="button" @click="state = 'idle'">OK</button>
+        </div>
+      </div>
+    </div>
   </span>
 </template>
 
@@ -62,7 +80,7 @@ import fileSize from 'filesize';
 import ProgressDialog from 'n-link-core/components/ProgressDialog.vue';
 import type {Info, Version} from 'n-link-core/components/devices';
 
-type OsTarget = Version & { model: string; file: string; page: string };
+type OsTarget = Version & { model: string; file: string; page: string; force: boolean };
 
 // Calculators already asked about, by device and OS, so a refresh doesn't ask again.
 const asked = new Set<string>();
@@ -89,7 +107,7 @@ export default class OsUpdate extends Vue {
   @Prop({type: Object, required: true}) private info!: Info;
   target: OsTarget | null = null;
   targetLoaded = false;
-  state: 'idle' | 'prompt' | 'downloading' | 'failed' = 'idle';
+  state: 'idle' | 'prompt' | 'downloading' | 'failed' | 'sent' = 'idle';
   failed = false;
   error = '';
   progress: { done: number; total: number } | null = null;
@@ -104,7 +122,7 @@ export default class OsUpdate extends Vue {
   }
 
   get older() {
-    return !!this.target && isOlder(this.info.version, this.target);
+    return !!this.target && (this.target.force || isOlder(this.info.version, this.target));
   }
 
   get busy() {
@@ -128,6 +146,13 @@ export default class OsUpdate extends Vue {
     const p = this.progress;
     if (!p) return 'Connecting…';
     return p.total ? `${fileSize(p.done, {round: 1})} of ${fileSize(p.total, {round: 1})}` : fileSize(p.done, {round: 1});
+  }
+
+  // The OS is on the calculator, which asks on its screen whether to install it (the CX and
+  // CX II both do): tell the user to answer it there.
+  @Watch('restarting')
+  onRestarting(now: boolean) {
+    if (now) this.state = 'sent';
   }
 
   @Watch('info', {immediate: true})

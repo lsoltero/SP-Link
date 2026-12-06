@@ -15,6 +15,8 @@
     along with libnspire.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdlib.h>
+
 #include "error.h"
 #include "data.h"
 #include "packet.h"
@@ -25,6 +27,12 @@ int service_connect(nspire_handle_t *handle, uint16_t sid) {
 
 	handle->connected = 1;
 	handle->device_sid = sid;
+
+	/* SP-Link: CX II replies kept from an earlier, unfinished exchange (cx2.cpp) aren't this
+	   service's. */
+	for (int i = 0; i < handle->cx2_pending_count; i++)
+		free(handle->cx2_pending[i]);
+	handle->cx2_pending_count = 0;
 
 	return NSPIRE_ERR_SUCCESS;
 }

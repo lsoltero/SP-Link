@@ -433,33 +433,68 @@ int packet_send_cx2(struct nspire_handle *nsp_handle, char *data, int size)
 	memcpy(getPacketData(msg), data, size);
 
 	int ret = -NSPIRE_ERR_SUCCESS;
-	if(!writePacket(handle, msg))
-		ret = -NSPIRE_ERR_BUSY;
-	else
+	const int maxlen = sizeof(NNSEMessage) + 1472;
+	NNSEMessage * const message = reinterpret_cast<NNSEMessage*>(malloc(maxlen));
+
+	// SP-Link: now and then a packet or its ack gets lost (an OS send stalled at a different
+	// point each time, after megabytes), and then both sides wait: the calculator for the
+	// packet, us for the ack, for ten minutes. So send it again, with the same seqno, after
+	// 3 s without an ack, up to 20 times. The calculator ignores a packet it already has
+	// (see the address response above, sent twice on purpose).
+	bool acked = false;
+	for(int attempt = 0; attempt < 20 && !ret && !acked; attempt++)
 	{
-		const int maxlen = sizeof(NNSEMessage) + 1472;
-		NNSEMessage * const message = reinterpret_cast<NNSEMessage*>(malloc(maxlen));
+		if(attempt > 0)
+			fprintf(stderr, "libnspire: no ack for packet %u, sending it again (%d)\n",
+				unsigned(ntohs(msg->seqno)), attempt);
 
-		bool acked = false;
-		for(int i = 10; i-- && !ret && !acked;)
+		if(!writePacket(handle, msg))
 		{
-			if(!readPacket(handle, message, maxlen))
-				continue;
+			ret = -NSPIRE_ERR_BUSY;
+			break;
+		}
 
-			handlePacket(nsp_handle, message);
+		// Wait for the ack: give up on this send after 3 s of silence (or 50 other messages).
+		for(int quiet = 0, other = 0; !acked && quiet < 3 && other < 50;)
+		{
+			if(!readPacket(handle, message, maxlen, 1000))
+			{
+				quiet++;
+				continue;
+			}
+
+			// SP-Link: the calculator may send its reply before the ack for our packet
+			// arrives (after an OS file's first packet, its 0xFF00 "go on"). It used to be
+			// acked and dropped, and the caller then waited for it for ten minutes: keep it
+			// for packet_recv_cx2.
+			uint8_t *streamdata = nullptr;
+			int streamsize = 0;
+			handlePacket(nsp_handle, message, &streamdata, &streamsize);
+			if(streamdata && streamsize >= 0 && nsp_handle->cx2_pending_count < CX2_PENDING_MAX)
+			{
+				void *copy = malloc(streamsize > 0 ? streamsize : 1);
+				if(copy)
+				{
+					memcpy(copy, streamdata, streamsize);
+					nsp_handle->cx2_pending[nsp_handle->cx2_pending_count] = copy;
+					nsp_handle->cx2_pending_size[nsp_handle->cx2_pending_count] = streamsize;
+					nsp_handle->cx2_pending_count++;
+				}
+			}
 
 			if(message->dest == AddrMe
 				&& message->service == (StreamService | AckFlag)
 				&& message->seqno == msg->seqno)
 				acked = true;
+			else
+				other++;
 		}
-
-		if(!acked)
-			ret = -NSPIRE_ERR_BUSY;
-
-		free(message);
 	}
 
+	if(!acked && !ret)
+		ret = -NSPIRE_ERR_BUSY;
+
+	free(message);
 	free(msg);
 
 	return ret;
@@ -469,6 +504,20 @@ int packet_recv_cx2(struct nspire_handle *nsp_handle, char *data, int size)
 {
 	if(!assureReady(nsp_handle))
 		return -NSPIRE_ERR_BUSY;
+
+	// SP-Link: stream data that came while packet_send_cx2 waited for an ack goes first.
+	if(nsp_handle->cx2_pending_count > 0)
+	{
+		void *pending = nsp_handle->cx2_pending[0];
+		memcpy(data, pending, std::min(size, nsp_handle->cx2_pending_size[0]));
+		free(pending);
+		nsp_handle->cx2_pending_count--;
+		memmove(&nsp_handle->cx2_pending[0], &nsp_handle->cx2_pending[1],
+			nsp_handle->cx2_pending_count * sizeof(nsp_handle->cx2_pending[0]));
+		memmove(&nsp_handle->cx2_pending_size[0], &nsp_handle->cx2_pending_size[1],
+			nsp_handle->cx2_pending_count * sizeof(nsp_handle->cx2_pending_size[0]));
+		return -NSPIRE_ERR_SUCCESS;
+	}
 
 	auto *handle = nsp_handle->device.dev;
 

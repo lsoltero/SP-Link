@@ -15,6 +15,7 @@
     along with libnspire.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "handle.h"
@@ -71,11 +72,34 @@ int nspire_os_send(nspire_handle_t *handle, void* data, size_t size, nspire_call
 		size -= len;
 		ptr += len;
 		cb(size, cb_data);
+
+		/* SP-Link: a CX II talks while the OS is being sent (its messages are kept,
+		   cx2.cpp): FF 00, "go on", again and again, and perhaps a refusal, after which it
+		   stops taking packets. Read them as they come rather than send on into the void.
+		   Another FF code is a refusal, reported as -(0x10000 | reply), which SP-Link shows
+		   with the reply's code. */
+		while (handle->is_cx2 && handle->cx2_pending_count > 0) {
+			uint8_t reply[sizeof(struct packet)] = {0};
+			if ( (ret = data_read(handle, reply, sizeof(reply), NULL)) )
+				goto end;
+			if (reply[0] == 0xFF && reply[1] == 0x00)
+				continue;
+			fprintf(stderr, "libnspire: OS send, at %zu bytes left: the calculator said %02x %02x %02x %02x\n",
+				size, reply[0], reply[1], reply[2], reply[3]);
+			if (reply[0] == 0xFF) {
+				ret = -(0x10000 | (reply[0] << 8) | reply[1]);
+				goto end;
+			}
+		}
 	}
 
 	while (1) {
 		if ( (ret = data_read(handle, buffer, sizeof(buffer), NULL)) )
 			goto end;
+
+		/* SP-Link: a CX II's kept "go on" (FF 00) isn't a failure. */
+		if (handle->is_cx2 && buffer[0] == 0xFF && buffer[1] == 0x00)
+			continue;
 
 		if (buffer[0] == 0xFF) {
 			ret = -NSPIRE_ERR_OSFAILED;

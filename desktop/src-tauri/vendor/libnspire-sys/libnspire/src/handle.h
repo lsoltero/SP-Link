@@ -33,6 +33,13 @@ struct nspire_handle {
 
 	bool is_cx2;
 	bool cx2_handshake_complete;
+
+	/* SP-Link: stream data from a CX II that arrived while packet_send_cx2 was waiting for
+	   its ack, kept for the next packet_recv_cx2 (cx2.cpp) instead of lost. */
+#define CX2_PENDING_MAX 8
+	void *cx2_pending[CX2_PENDING_MAX];
+	int cx2_pending_size[CX2_PENDING_MAX];
+	int cx2_pending_count;
 };
 
 #endif

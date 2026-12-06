@@ -32,15 +32,15 @@ pub fn probe_device(
     return Err(rusb::Error::Other);
   }
 
-  let (name, needs_drivers) = match dev.open() {
-    Ok(handle) => (
-      handle.read_product_string(
-        handle.read_languages(Duration::from_millis(100))?[0],
-        &descriptor,
-        Duration::from_millis(100),
-      )?,
-      false,
-    ),
+  let opened = dev.open().and_then(|handle| {
+    handle.read_product_string(
+      handle.read_languages(Duration::from_millis(100))?[0],
+      &descriptor,
+      Duration::from_millis(100),
+    )
+  });
+  let (name, needs_drivers) = match opened {
+    Ok(name) => (name, false),
     // NotSupported: the calculator has a driver libusb cannot use (on Windows, TI's, or none).
     // Access: on Linux, no udev rule lets SP-Link use it, which the window explains. Elsewhere
     // something has it open for the moment (another program, or SP-Link itself while it
@@ -67,7 +67,19 @@ pub fn probe_device(
         needs_drivers,
       )
     }
-    Err(other) => return Err(other),
+    Err(other) => {
+      // Busy: device_arrived tries again every 250 ms, so not each time.
+      if log && other != rusb::Error::Busy {
+        crate::applog::line(&format!(
+          "calculator {}:{} PID {:04x}: can't read it ({})",
+          dev.bus_number(),
+          dev.address(),
+          descriptor.product_id(),
+          other
+        ));
+      }
+      return Err(other);
+    }
   };
 
   Ok((

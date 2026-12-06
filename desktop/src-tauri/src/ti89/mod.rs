@@ -540,7 +540,7 @@ pub struct OsTarget {
   file: &'static str,
   page: &'static str,
   /// Offer it even to a calculator that has it: for testing the update, with
-  /// SP_LINK_FORCE_TI89_OS_UPDATE=1 in the environment.
+  /// SP_LINK_FORCE_OS_UPDATE=1 in the environment.
   force: bool,
 }
 
@@ -551,7 +551,7 @@ pub fn ti89_os_target() -> OsTarget {
     version: OS_VERSION,
     file: OS_FILE,
     page: OS_PAGE,
-    force: std::env::var_os("SP_LINK_FORCE_TI89_OS_UPDATE").is_some(),
+    force: crate::osupdate::force_os_update(),
   }
 }
 

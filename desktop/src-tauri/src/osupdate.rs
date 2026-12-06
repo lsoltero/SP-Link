@@ -77,6 +77,14 @@ pub struct OsTargetInfo {
   build: u16,
   file: &'static str,
   page: &'static str,
+  /// Offer it even to a calculator that has it: for testing the update.
+  force: bool,
+}
+
+/// SP_LINK_FORCE_OS_UPDATE in the environment: offer the OS update to a calculator that is up to
+/// date too (TI-Nspire and TI-89), for testing it.
+pub(crate) fn force_os_update() -> bool {
+  std::env::var_os("SP_LINK_FORCE_OS_UPDATE").is_some()
 }
 
 #[derive(Serialize, Clone)]
@@ -96,6 +104,7 @@ pub fn os_target(os_extension: String) -> Option<OsTargetInfo> {
     build: t.version[3],
     file: t.file,
     page: t.page,
+    force: force_os_update(),
   })
 }
 
