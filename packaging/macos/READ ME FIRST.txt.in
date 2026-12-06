@@ -1,12 +1,15 @@
 @APP_NAME@ @VERSION@
 
-@APP_NAME@ connects a TI-Nspire CX or CX II to your Mac. It manages the
-calculator's files, keeps its OS up to date and installs StarPilot.
+@APP_NAME@ connects a TI-Nspire CX or CX II, or a TI-89 Titanium, to your
+Mac. It manages the calculator's files, keeps its OS up to date and installs
+StarPilot.
 
 To install, drag @APP_NAME@ onto the Applications folder in this window.
 Then open it from your Applications folder and plug in the calculator.
 
-StarPilot Manual.pdf is the guide to StarPilot on the calculator.
+StarPilot's manuals are on the web (also in @APP_NAME@'s Help menu):
+  TI-Nspire:          https://www.starpilotllc.com/downloads/StarPilot-Nspire-Manual.pdf
+  TI-89 Titanium:     https://www.starpilotllc.com/downloads/StarPilot-89-Manual.pdf
 @UNSIGNED@
 @APP_NAME@ is free software under the GNU General Public License, version 3
 (LICENSE.txt). It is based on N-Link by Ben Schattinger. Its source code

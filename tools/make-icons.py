@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Rebuild SP-Link's app icons (macOS only: uses sips).
 
-Sources, in desktop/src-tauri/icons/src/ (StarPilot artwork, from the StarPilot desktop app):
-  SP_icon1024.png  square 1024 px icon, for Windows and Linux
-  StarPilot.icns   the macOS icon in Apple's shape, used as is
+Sources, in desktop/src-tauri/icons/src/: SP-Link's icon (since 1.0.3), StarPilot's own "SP" icon
+with the SP in red (#FF4D40) and a gold Texas outline holding a gold star in place of its star burst:
+  SP-Link-1024.png  square 1024 px icon, for Windows and Linux
+  SP-Link.icns      the macOS icon in Apple's shape (StarPilot's tile), used as is
 Writes every icon tauri.conf.json and the Windows bundle use, plus icon.ico (PNG-in-ICO).
 """
 import os, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICONS = os.path.join(HERE, '..', 'desktop', 'src-tauri', 'icons')
-SRC = os.path.join(ICONS, 'src', 'SP_icon1024.png')
-ICNS = os.path.join(ICONS, 'src', 'StarPilot.icns')
+SRC = os.path.join(ICONS, 'src', 'SP-Link-1024.png')
+ICNS = os.path.join(ICONS, 'src', 'SP-Link.icns')
 
 PNGS = {'32x32.png': 32, '128x128.png': 128, '128x128@2x.png': 256, 'icon.png': 512,
         'Square30x30Logo.png': 30, 'Square44x44Logo.png': 44, 'Square71x71Logo.png': 71,

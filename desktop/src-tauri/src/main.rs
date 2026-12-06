@@ -917,6 +917,9 @@ mod invoked {
 
 /// StarPilot in the Starpath store.
 pub const BUY_URL: &str = "https://store.starpath.com/products/starpilot-multi-platform-navigation-app";
+/// StarPilot's manuals on the web: these names always point at the latest edition.
+pub const NSPIRE_MANUAL_URL: &str = "https://www.starpilotllc.com/downloads/StarPilot-Nspire-Manual.pdf";
+pub const TI89_MANUAL_URL: &str = "https://www.starpilotllc.com/downloads/StarPilot-89-Manual.pdf";
 
 /// Windows (and Linux): a small menu bar, File and Help. The About box and the log folder are
 /// SP-Link's own items: this Tauri's native About works on macOS only.
@@ -926,6 +929,9 @@ fn app_menu() -> tauri::Menu {
   let file = Menu::new().add_item(CustomMenuItem::new("quit", "Quit"));
   let help = Menu::new()
     .add_item(CustomMenuItem::new("about", "About SP-Link"))
+    .add_native_item(MenuItem::Separator)
+    .add_item(CustomMenuItem::new("manual_nspire", "StarPilot Manual (TI-Nspire)"))
+    .add_item(CustomMenuItem::new("manual_ti89", "StarPilot-89 Manual (TI-89 Titanium)"))
     .add_native_item(MenuItem::Separator)
     .add_item(CustomMenuItem::new("buy", "Buy StarPilot…"))
     .add_item(CustomMenuItem::new("log", "Open the log folder"));
@@ -939,7 +945,7 @@ fn app_menu() -> tauri::Menu {
 fn about_text() -> String {
   format!(
     "SP-Link {}\n\n\
-     Connects a TI-Nspire CX or CX II to this computer: installs and registers StarPilot, \
+     Connects a TI-Nspire CX or CX II, or a TI-89 Titanium, to this computer: installs and registers StarPilot, \
      updates the calculator's OS and manages its files.\n\n\
      Starpath School of Navigation, www.starpath.com\n\
      Based on N-Link by Ben Schattinger.\n\
@@ -950,7 +956,7 @@ fn about_text() -> String {
 }
 
 /// The macOS menu bar: the app menu (About, Buy, Open the Log Folder, Hide, Quit), Edit (so copy
-/// and paste work in text fields) and Window.
+/// and paste work in text fields), Window and Help (StarPilot's manuals).
 #[cfg(target_os = "macos")]
 fn app_menu() -> tauri::Menu {
   use tauri::{CustomMenuItem, Menu, MenuItem, Submenu};
@@ -980,10 +986,14 @@ fn app_menu() -> tauri::Menu {
     .add_native_item(MenuItem::Zoom)
     .add_native_item(MenuItem::Separator)
     .add_native_item(MenuItem::CloseWindow);
+  let help = Menu::new()
+    .add_item(CustomMenuItem::new("manual_nspire", "StarPilot Manual (TI-Nspire)"))
+    .add_item(CustomMenuItem::new("manual_ti89", "StarPilot-89 Manual (TI-89 Titanium)"));
   Menu::new()
     .add_submenu(Submenu::new("SP-Link", app))
     .add_submenu(Submenu::new("Edit", edit))
     .add_submenu(Submenu::new("Window", window))
+    .add_submenu(Submenu::new("Help", help))
 }
 
 fn main() {
@@ -1001,8 +1011,13 @@ fn main() {
   let builder = tauri::Builder::default().menu(app_menu());
   builder
     .on_menu_event(|event| match event.menu_item_id() {
-      "buy" => {
-        if let Err(e) = tauri::api::shell::open(BUY_URL.to_string(), None) {
+      id @ ("buy" | "manual_nspire" | "manual_ti89") => {
+        let url = match id {
+          "manual_nspire" => NSPIRE_MANUAL_URL,
+          "manual_ti89" => TI89_MANUAL_URL,
+          _ => BUY_URL,
+        };
+        if let Err(e) = tauri::api::shell::open(url.to_string(), None) {
           eprintln!("{}", e);
         }
       }

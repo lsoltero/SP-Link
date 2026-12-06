@@ -42,12 +42,6 @@ endif
 DMG_DIR := build/dmg
 DMG     := $(DMG_DIR)/SP-Link-$(VERSION).dmg
 
-# StarPilot's manual goes in the disk image. It is in StarPilot for TI-Nspire's
-# repository, which is private, so it is read from that checkout and never
-# committed here.
-MANUAL ?= ../SPNspire/docs/manual-lyx/StarPilot-Nspire-Manual.pdf
-export MANUAL
-
 # Sourced before yarn if it exists: a checkout's own settings (on Luis's Mac,
 # the one that keeps the cargo, npm and yarn caches inside the checkout).
 LOCAL_ENV ?= work/env.sh

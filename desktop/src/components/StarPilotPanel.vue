@@ -2,6 +2,7 @@
   <span>
     <button class="mt-4 button" title="Register StarPilot to this calculator and install it" @click="openRegister">Register &amp; Install</button>
     <button class="mt-4 button gray-button" title="Buy StarPilot from the Starpath store" @click="buy">Buy</button>
+    <button class="mt-4 button gray-button" :title="manualTitle" @click="openManual">Manual</button>
     <p v-if="installed && isTi89 && legacy" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
       StarPilot-89 is installed. On the calculator's HOME screen, type spsetup() and press
       ENTER, then enter your original StarPilot-89 code on the calculator.
@@ -64,6 +65,10 @@ import {invoke} from '@tauri-apps/api/tauri';
 
 // StarPilot in the Starpath store (the SP-Link menu's Buy StarPilot… is the same page).
 const BUY_URL = 'https://store.starpath.com/products/starpilot-multi-platform-navigation-app';
+// StarPilot's manuals on the web (the Help menu has both): these names always point at the
+// latest edition.
+const NSPIRE_MANUAL_URL = 'https://www.starpilotllc.com/downloads/StarPilot-Nspire-Manual.pdf';
+const TI89_MANUAL_URL = 'https://www.starpilotllc.com/downloads/StarPilot-89-Manual.pdf';
 // A registration code's symbols (SPKeyGen's SPKG::Code): no I, O, 0 or 1.
 const CODE_SYMBOL = /[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]/;
 
@@ -123,6 +128,14 @@ export default class StarPilotPanel extends Vue {
 
   buy() {
     open(BUY_URL);
+  }
+
+  get manualTitle() {
+    return this.isTi89 ? "StarPilot-89's manual, on the web" : "StarPilot for TI-Nspire's manual, on the web";
+  }
+
+  openManual() {
+    open(this.isTi89 ? TI89_MANUAL_URL : NSPIRE_MANUAL_URL);
   }
 
   openRegister() {
