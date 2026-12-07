@@ -15,14 +15,14 @@
         <ul class="mt-2 text-sm text-gray-700 list-disc pl-5">
           <li>
             SP-Link downloads it from Texas Instruments. Downloading it means you accept
-            <a href="#" class="text-blue-600" @click.prevent="openPage">TI's licence</a>.
+            <a href="#" class="text-blue-600" @click.prevent="openPage">TI's license</a>.
           </li>
           <li>
             Put the calculator on its HOME screen. The transfer takes about two minutes, then
             the calculator installs the OS on its own and restarts. Keep it plugged in.
           </li>
           <li>
-            Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its licence are
+            Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its license are
             archived.
           </li>
         </ul>
@@ -44,7 +44,7 @@
             the calculator installs the OS on its own and restarts. Keep it plugged in.
           </li>
           <li>
-            Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its licence are
+            Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its license are
             archived.
           </li>
         </ul>

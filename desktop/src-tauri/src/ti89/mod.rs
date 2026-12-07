@@ -461,7 +461,7 @@ pub fn ti89_register<R: Runtime>(
       files::load(&fetch_licence(&code, &id)?)
         .ok()
         .and_then(|(mut v, _)| if v.len() == 1 { v.pop() } else { None })
-        .ok_or("The licence from the registration server is not a TI-89 file. Please try again later, or contact helpdesk@starpath.com.")?,
+        .ok_or("The license from the registration server is not a TI-89 file. Please try again later, or contact helpdesk@starpath.com.")?,
     )
   };
   steps.step("Downloading StarPilot-89…");

@@ -17,7 +17,7 @@
         <ul class="mt-2 text-sm text-gray-700 list-disc pl-5">
           <li>
             SP-Link downloads it from Texas Instruments. Downloading it means you accept
-            <a href="#" class="text-blue-600" @click.prevent="openPage">TI's licence</a>.
+            <a href="#" class="text-blue-600" @click.prevent="openPage">TI's license</a>.
           </li>
           <li>It takes a few minutes. Keep the calculator plugged in until it restarts.</li>
           <li>Once updated, the calculator can't go back to an older OS.</li>
