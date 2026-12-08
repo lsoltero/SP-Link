@@ -24,6 +24,7 @@
             <h1 class="text-2xl">Can't open the calculator</h1>
             <p class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text whitespace-pre-wrap">{{ openError }}</p>
             <p class="mt-2 text-sm text-gray-700">
+              <template v-if="calculator.isTi89">If StarPilot-89 is running, press <b>ON</b> to quit it.</template>
               Check that it is on and showing its home screen. Then unplug it, plug it back in and
               try again.
               <template v-if="isWindows">

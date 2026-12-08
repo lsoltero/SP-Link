@@ -77,6 +77,16 @@ jobs:
         working-directory: desktop
         run: yarn tauri:build -b msi
 
+      # The installer's top banner is a picture only (src-tauri/wix/banner.bmp):
+      # empty WiX's page titles and descriptions over it. Tauri can't while it
+      # builds, so this edits the .msi; it prints the rows it changed.
+      - name: Clear the banner's text
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem desktop/src-tauri/target/release/bundle/msi -Filter *.msi)
+          if ($msi.Count -ne 1) { throw "expected one .msi, found $($msi.Count)" }
+          & desktop/src-tauri/wix/clear-banner-text.ps1 $msi[0].FullName
+
       # Start the app and let it run for 20 s: it must still be running, so it
       # got past opening its window and loading its page in WebView2. (1.0.0's
       # first build crashed there on Windows on ARM: vendor/webview2/SP-LINK.md.)

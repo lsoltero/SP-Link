@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The top banner of SP-Link's Windows installer: banner.bmp beside this file,
+  drawn by tools/wix_banner.py. tauri.conf.json lists this file under
+  bundle > windows > wix > fragmentPaths; main.wxs (UIRef SPLinkBanner) pulls
+  it in, as WiX links a fragment only when something refers to it.
+  $(sys.SOURCEFILEDIR) is this file's folder, wherever the build runs.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <UI Id="SPLinkBanner" />
+        <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)banner.bmp" />
+    </Fragment>
+</Wix>

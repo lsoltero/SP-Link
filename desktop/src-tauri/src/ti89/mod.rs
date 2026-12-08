@@ -342,8 +342,8 @@ pub fn ti89_send<R: Runtime>(
 /// refusal with the page again, its `<p class="reason">` saying why. A GET of `?file=<name>`
 /// serves StarPilot-89 itself, the .tig the page links to.
 const CALC_URL: &str = "https://www.starpilotllc.com/cgi-bin/spkg/calc.cgi";
-/// The .tig if the page doesn't link one (calc.cgi's $SOFTWARE in December 2026).
-const SOFTWARE: &str = "StarPilot-89-4.01.tig";
+/// The .tig if the page doesn't link one (calc.cgi's $SOFTWARE for StarPilot-89 4.02, December 2026).
+const SOFTWARE: &str = "StarPilot-89-4.02.tig";
 
 fn http_error(e: attohttpc::Error) -> SerializedError {
   eprintln!("ti89_register: {}", e);

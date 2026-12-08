@@ -55,6 +55,21 @@
         </div>
       </form>
     </div>
+
+    <div v-if="askReplace" class="fixed inset-0 z-50 flex items-center justify-center overlay"
+         role="alertdialog" aria-modal="true" aria-label="Replace StarPilot?">
+      <div class="bg-white rounded-lg shadow-xl p-6 max-w-full mx-4" style="width: 28rem">
+        <p class="font-bold">Replace StarPilot?</p>
+        <p class="mt-2 text-sm text-gray-700">
+          StarPilot is already on this {{ calcName }}. Installing the new copy replaces it and
+          erases the sights and settings saved in it.
+        </p>
+        <div class="flex justify-end mt-4">
+          <button ref="keep" type="button" class="button gray-button mr-2" @click="answerReplace(false)">Cancel</button>
+          <button type="button" class="button" @click="answerReplace(true)">Replace</button>
+        </div>
+      </div>
+    </div>
   </span>
 </template>
 
@@ -83,6 +98,9 @@ export default class StarPilotPanel extends Vue {
   // TI-89: the user has an original StarPilot-89 code, typed into the calculator itself, so
   // there is no code to register here: just install StarPilot-89.
   legacy = false;
+  // Nspire: the "Replace StarPilot?" question is showing; replyReplace answers it.
+  askReplace = false;
+  replyReplace: ((replace: boolean) => void) | null = null;
 
   get isTi89() {
     return !!this.$devices.devices[this.dev]?.isTi89;
@@ -113,9 +131,28 @@ export default class StarPilotPanel extends Vue {
     return `${this.symbols.length} of 16 letters and digits`;
   }
 
-  // Esc closes the dialog, wherever the focus is (not while it is working).
+  // Esc closes the dialog, wherever the focus is (not while it is working). While the replace
+  // question shows, Esc answers it with Cancel.
   onKey(e: KeyboardEvent) {
-    if (this.registerOpen && !this.working && (e.key === 'Escape' || e.key === 'Esc')) this.registerOpen = false;
+    if (e.key !== 'Escape' && e.key !== 'Esc') return;
+    if (this.askReplace) this.answerReplace(false);
+    else if (this.registerOpen && !this.working) this.registerOpen = false;
+  }
+
+  // Ask whether to replace the StarPilot already on the calculator; Cancel is focused.
+  confirmReplace(): Promise<boolean> {
+    return new Promise(resolve => {
+      this.replyReplace = resolve;
+      this.askReplace = true;
+      this.$nextTick(() => (this.$refs.keep as HTMLButtonElement | undefined)?.focus());
+    });
+  }
+
+  answerReplace(replace: boolean) {
+    const reply = this.replyReplace;
+    this.askReplace = false;
+    this.replyReplace = null;
+    reply?.(replace);
   }
 
   mounted() {
@@ -152,8 +189,9 @@ export default class StarPilotPanel extends Vue {
   }
 
   // Register the code to this calculator and download its StarPilot.tns (one request to the
-  // StarPilot server), then send it to the calculator's top folder, replacing any StarPilot
-  // already there.
+  // StarPilot server), then send it to the calculator's top folder. A StarPilot already there
+  // holds the owner's sights and settings, so it is replaced only if they say so; Cancel sends
+  // nothing and leaves the calculator as it was.
   async register() {
     if (!this.ready || this.working) return;
     if (this.isTi89) return this.registerTi89();
@@ -168,7 +206,14 @@ export default class StarPilotPanel extends Vue {
       const path = await invoke('register_starpilot', {code: this.symbols, id}) as string;
       const files = await this.$devices.listDir(this.dev, '');
       const old = files.find(f => !f.isDir && f.path.toLowerCase() === 'starpilot.tns');
-      if (old) await this.$devices.delete(this.dev, [{...old, path: `/${old.path}`}]);
+      if (old) {
+        if (!(await this.confirmReplace())) {
+          this.registerOpen = false;
+          this.working = false;
+          return;
+        }
+        await this.$devices.delete(this.dev, [{...old, path: `/${old.path}`}]);
+      }
       await this.$devices.uploadPaths?.(this.dev, '', [path]);
       this.registerOpen = false;
       this.installed = true;
