@@ -30,6 +30,16 @@ function SetProp($obj, [string]$name, [object[]]$params) {
     [void]$obj.GetType().InvokeMember($name, 'SetProperty', $null, $obj, $params)
 }
 
+# Windows Installer keeps the .msi open while any object from it (database, view,
+# record) is alive, and PowerShell frees them only when it collects garbage:
+# release each one, then collect, before opening the file again.
+function Release($obj) {
+    if ($null -ne $obj) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($obj) }
+}
+function Collect {
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+}
+
 $TRANSPARENT = 0x10000   # msidbControlAttributesTransparent
 
 function Get-Controls($db) {
@@ -46,8 +56,10 @@ function Get-Controls($db) {
             Attributes = Prop $r 'IntegerData' @(6)
             Text       = Prop $r 'StringData' @(7)
         }
+        Release $r
     }
     [void](Call $view 'Close')
+    Release $view
     $rows
 }
 
@@ -76,20 +88,22 @@ foreach ($t in $targets) {
     SetProp $rec 'StringData' @(3, $t.Dialog)
     SetProp $rec 'StringData' @(4, $t.Control)
     [void](Call $update 'Execute' @($rec))
+    Release $rec
     "cleared  {0,-16} {1,-16} y={2,-3} attributes {3} -> {4}  was: {5}" -f `
         $t.Dialog, $t.Control, $t.Y, $t.Attributes, ($t.Attributes -bor $TRANSPARENT), $t.Text
 }
 [void](Call $update 'Close')
 [void](Call $db 'Commit')
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($update)
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+Release $update
+Release $db
+Collect
 
 # Read the file back: every one of them must now be empty and transparent.
 $db = Call $installer 'OpenDatabase' @($path, 0)   # msiOpenDatabaseModeReadOnly
 $after = @(Get-BannerText (Get-Controls $db))
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
-[GC]::Collect(); [GC]::WaitForPendingFinalizers()
+Release $db
+Release $installer
+Collect
 $left = @($after | Where-Object { $_.Text -ne '' -or -not ($_.Attributes -band $TRANSPARENT) })
 if ($after.Count -ne $targets.Count -or $left.Count -gt 0) {
     $left | Format-Table Dialog, Control, Attributes, Text | Out-String | Write-Host
