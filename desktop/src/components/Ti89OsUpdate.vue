@@ -18,8 +18,9 @@
             <a href="#" class="text-blue-600" @click.prevent="openPage">TI's license</a>.
           </li>
           <li>
-            Put the calculator on its HOME screen. The transfer takes about two minutes, then
-            the calculator installs the OS on its own and restarts. Keep it plugged in.
+            Quit StarPilot-89 first if it is running (press <b>ON</b>), then leave the calculator
+            on its HOME screen. The transfer takes about two minutes, then the calculator installs
+            the OS on its own and restarts. Keep it plugged in.
           </li>
           <li>
             Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its license are
@@ -40,8 +41,9 @@
         <p class="mt-2 text-sm break-all select-text">{{ pendingPath }}</p>
         <ul class="mt-2 text-sm text-gray-700 list-disc pl-5">
           <li>
-            Put the calculator on its HOME screen. The transfer takes about two minutes, then
-            the calculator installs the OS on its own and restarts. Keep it plugged in.
+            Quit StarPilot-89 first if it is running (press <b>ON</b>), then leave the calculator
+            on its HOME screen. The transfer takes about two minutes, then the calculator installs
+            the OS on its own and restarts. Keep it plugged in.
           </li>
           <li>
             Variables in RAM are erased. Archived ones are kept: StarPilot-89 and its license are

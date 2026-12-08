@@ -5,7 +5,7 @@
     <button class="mt-4 button gray-button" :title="manualTitle" @click="openManual">Manual</button>
     <p v-if="installed && isTi89 && legacy" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
       StarPilot-89 is installed. On the calculator's HOME screen, type spsetup() and press
-      ENTER, then enter your original StarPilot-89 code on the calculator.
+      ENTER, then enter your original StarPilot-89 KEY on the calculator.
     </p>
     <p v-else-if="installed && isTi89" class="mt-4 p-3 rounded bg-green-100 text-green-900 text-sm">
       StarPilot-89 is registered to this calculator and installed. On the calculator's HOME
@@ -22,7 +22,7 @@
         <p class="font-bold">Register StarPilot</p>
         <p v-if="isTi89 && legacy" class="mt-2 text-sm text-gray-700">
           SP-Link downloads StarPilot-89 and installs it on this {{ calcName }}. No new code is
-          needed: you enter your original StarPilot-89 code on the calculator, as before.
+          needed: you enter your original StarPilot-89 KEY on the calculator, as before.
         </p>
         <p v-else class="mt-2 text-sm text-gray-700">
           Type the registration code from your StarPilot purchase email. SP-Link registers it to
@@ -30,8 +30,8 @@
           limited number of calculators.
         </p>
         <p v-if="isTi89" class="mt-2 text-sm text-gray-700">
-          Put the calculator on its HOME screen first, and keep it there until SP-Link has sent
-          StarPilot-89.
+          Quit StarPilot-89 on the calculator before you start: if it is running, press <b>ON</b>.
+          Then leave the calculator on its HOME screen until SP-Link has finished installing.
         </p>
         <template v-if="!(isTi89 && legacy)">
           <input ref="code" v-model="code"
@@ -43,7 +43,7 @@
         <label v-if="isTi89"
                class="flex items-start mt-4 p-3 rounded border border-gray-300 bg-gray-100 text-base font-semibold cursor-pointer">
           <input v-model="legacy" type="checkbox" class="legacy-box mr-3 flex-shrink-0" :disabled="working" @change="onLegacy">
-          <span>I have an original StarPilot-89 code (often on a label in the calculator's lid)</span>
+          <span>I have an original StarPilot-89 KEY (often on a label in the calculator's lid)</span>
         </label>
         <p v-if="working && !isTi89" class="mt-2 text-sm text-gray-700">Registering and downloading StarPilot…</p>
         <p v-if="message" class="mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text">{{ message }}</p>

@@ -83,8 +83,8 @@ impl std::fmt::Display for Error {
       // TiLP's dusb_cmd.cc error codes.
       Error::Calc(0x0034) => write!(
         f,
-        "The calculator is busy. Press HOME on the calculator (it must show the home screen), \
-         then try again."
+        "The calculator is busy. If StarPilot-89 is running, quit it by pressing ON on the \
+         calculator. Then make sure the calculator shows its HOME screen, and try again."
       ),
       Error::Calc(0x0012) => write!(f, "The calculator won't overwrite it: the variable is locked or archived."),
       Error::Calc(0x0004) => write!(f, "The calculator doesn't have that variable."),

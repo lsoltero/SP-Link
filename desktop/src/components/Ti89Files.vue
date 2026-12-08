@@ -67,7 +67,7 @@
     </div>
 
     <progress-dialog v-if="progress" :title="progressTitle" :percent="percent" :detail="progressDetail"
-                     note="Keep the calculator on its HOME screen until this finishes."/>
+                     note="Keep the calculator on its HOME screen, with StarPilot-89 quit, until this finishes."/>
   </div>
 </template>
 
