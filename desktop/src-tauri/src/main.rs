@@ -31,6 +31,8 @@ pub enum DeviceState {
   ),
   /// An open TI-89 Titanium (ti89.rs).
   Ti89(Arc<Mutex<ti89::link::Link>>, ti89::link::Info),
+  /// A SilverLink cable with a TI-89, TI-92 Plus or Voyage 200 on it (ti89/dbus.rs).
+  Ti89Cable(Arc<Mutex<ti89::dbus::Link>>, ti89::link::Info),
   Closed,
 }
 
@@ -57,6 +59,11 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
     let is_ti89 = device
       .device_descriptor()
       .map(|d| d.product_id() == ti89::PID_TI89T)
+      .unwrap_or(false);
+    // The cable is opened as a TI-89 is, by the window; nothing here talks to it.
+    let is_cable = device
+      .device_descriptor()
+      .map(|d| d.product_id() == ti89::dbus::PID_SILVERLINK)
       .unwrap_or(false);
     let device = Arc::new(device);
     std::thread::spawn(move || loop {
@@ -87,7 +94,8 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
               },
               name,
               is_cx_ii,
-              is_ti89,
+              is_ti89: is_ti89 || is_cable,
+              is_cable,
               needs_drivers,
             },
           ) {
@@ -176,6 +184,7 @@ fn get_open_dev(
     match &dev.state {
       DeviceState::Open(handle, _) => Ok(handle.clone()),
       DeviceState::Ti89(..) => anyhow::bail!("Not a TI-Nspire"),
+      DeviceState::Ti89Cable(..) => anyhow::bail!("Not a TI-Nspire"),
       DeviceState::Closed => anyhow::bail!("Device closed"),
     }
   } else {
@@ -335,7 +344,10 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       .filter(|d| {
         d.device_descriptor().map_or(false, |desc| {
           desc.vendor_id() == VID
-            && matches!(desc.product_id(), libnspire::PID | PID_CX2 | ti89::PID_TI89T)
+            && matches!(
+              desc.product_id(),
+              libnspire::PID | PID_CX2 | ti89::PID_TI89T | ti89::dbus::PID_SILVERLINK
+            )
         })
       })
       .collect();
@@ -411,6 +423,9 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
       let is_ti89 = device
         .device_descriptor()
         .map_or(false, |d| d.product_id() == ti89::PID_TI89T);
+      let is_cable = device
+        .device_descriptor()
+        .map_or(false, |d| d.product_id() == ti89::dbus::PID_SILVERLINK);
       let seen = *first_seen.entry(key).or_insert_with(std::time::Instant::now);
       let settled = seen.elapsed() >= Duration::from_secs(4);
       match crate::cmd::probe_device(Arc::new(device), settled) {
@@ -433,7 +448,8 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
             },
             name: dev.name.clone(),
             is_cx_ii,
-            is_ti89,
+            is_ti89: is_ti89 || is_cable,
+            is_cable,
             needs_drivers: dev.needs_drivers,
           };
           // The frontend's own enumerate may have added it meanwhile: keep that one.
@@ -479,7 +495,12 @@ fn watch_open_devices<R: Runtime>(window: Window<R>) {
       .read()
       .unwrap()
       .iter()
-      .filter(|(_, d)| matches!(d.state, DeviceState::Open(..) | DeviceState::Ti89(..)))
+      .filter(|(_, d)| {
+        matches!(
+          d.state,
+          DeviceState::Open(..) | DeviceState::Ti89(..) | DeviceState::Ti89Cable(..)
+        )
+      })
       .map(|(k, d)| (*k, d.device.clone()))
       .collect();
     probes.retain(|k, _| open.iter().any(|(o, _)| o == k));

@@ -90,6 +90,25 @@ impl Model {
     matches!(self, Model::Ti89 | Model::Ti89Titanium)
   }
 
+  /// Its files' endings: "89" (.89p ...), "9x" for the TI-92 Plus, "v2" for the Voyage 200
+  /// (TiLP's libtifiles).
+  pub fn file_prefix(self) -> &'static str {
+    match self {
+      Model::Ti89 | Model::Ti89Titanium => "89",
+      Model::Ti92Plus => "9x",
+      Model::Voyage200 => "v2",
+    }
+  }
+
+  /// Its files' signature, the first 8 bytes (libtifiles files9x.cc).
+  pub fn signature(self) -> &'static [u8; 8] {
+    match self {
+      Model::Ti89 | Model::Ti89Titanium => b"**TI89**",
+      Model::Ti92Plus => b"**TI92P*",
+      Model::Voyage200 => b"**V200**",
+    }
+  }
+
   /// The calculator's HOME key, for messages: the TI-92 Plus and Voyage 200 have none, and
   /// use ◆ then Q.
   fn home(self) -> &'static str {
@@ -136,14 +155,13 @@ pub enum Error {
 }
 
 impl std::fmt::Display for Error {
-  // Draft wording, to be approved before it goes into a release.
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Error::NoAnswer => write!(
         f,
         "The calculator doesn't answer. Make sure it is on and the cable is pushed fully into \
-         its link port. Then on the calculator open VAR-LINK (2nd then -), press F3 (Receive), \
-         then ESC, then HOME, and try again."
+         its link port. Then on the calculator open VAR-LINK (on a TI-89, press 2nd then the \
+         minus key), press F3 (Receive), then ESC, then HOME, and try again."
       ),
       Error::Busy(model) => write!(
         f,
@@ -164,7 +182,7 @@ impl std::fmt::Display for Error {
       Error::Missing => write!(f, "The calculator doesn't have that variable."),
       Error::TooBig(n) => write!(
         f,
-        "The variable is too big to send over the cable ({} bytes).",
+        "The variable is too big to send over the cable ({} bytes; the most is 64 KB).",
         n
       ),
       Error::Usb(rusb::Error::NoDevice) => write!(f, "The cable was unplugged."),
@@ -319,6 +337,14 @@ impl Link {
     self.rbuf.clear();
     self.rpos = 0;
     Ok(())
+  }
+
+  /// Greet the calculator again (RDY, VER, ID list), as on opening: after it was pulled off the
+  /// cable and put back, or another one put on. What it says replaces what was known.
+  pub fn reconnect(&mut self) -> Result<Info> {
+    self.timeout = HELLO_TIMEOUT;
+    self.hello()?;
+    Ok(self.info.clone())
   }
 
   /// The calculator on the cable.

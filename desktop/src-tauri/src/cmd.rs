@@ -27,7 +27,10 @@ pub fn probe_device(
 ) -> rusb::Result<((u8, u8), Device)> {
   let descriptor = dev.device_descriptor()?;
   if !(descriptor.vendor_id() == VID
-    && matches!(descriptor.product_id(), PID | PID_CX2 | crate::ti89::PID_TI89T))
+    && matches!(
+      descriptor.product_id(),
+      PID | PID_CX2 | crate::ti89::PID_TI89T | crate::ti89::dbus::PID_SILVERLINK
+    ))
   {
     return Err(rusb::Error::Other);
   }
@@ -61,6 +64,7 @@ pub fn probe_device(
         match descriptor.product_id() {
           PID_CX2 => "TI-Nspire CX II",
           crate::ti89::PID_TI89T => "TI-89 Titanium",
+          crate::ti89::dbus::PID_SILVERLINK => "SilverLink cable",
           _ => "TI-Nspire",
         }
         .to_string(),
@@ -80,6 +84,12 @@ pub fn probe_device(
       }
       return Err(other);
     }
+  };
+  // The cable calls itself "TI-GRAPH LINK USB": name it as SP-Link's window and manual do.
+  let name = if descriptor.product_id() == crate::ti89::dbus::PID_SILVERLINK {
+    "SilverLink cable".to_string()
+  } else {
+    name
   };
 
   Ok((
@@ -149,7 +159,15 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
           is_ti89: (dev.1)
             .device
             .device_descriptor()
-            .map(|d| d.product_id() == crate::ti89::PID_TI89T)
+            .map(|d| {
+              d.product_id() == crate::ti89::PID_TI89T
+                || d.product_id() == crate::ti89::dbus::PID_SILVERLINK
+            })
+            .unwrap_or(false),
+          is_cable: (dev.1)
+            .device
+            .device_descriptor()
+            .map(|d| d.product_id() == crate::ti89::dbus::PID_SILVERLINK)
             .unwrap_or(false),
           needs_drivers: (dev.1).needs_drivers,
         };
@@ -168,6 +186,8 @@ pub struct AddDevice {
   pub name: String,
   pub is_cx_ii: bool,
   pub is_ti89: bool,
+  /// The SilverLink cable (opened as a TI-89 is, but with no calculator known until then).
+  pub is_cable: bool,
   pub needs_drivers: bool,
 }
 

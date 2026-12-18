@@ -1,7 +1,7 @@
 <template>
   <div class="ti89-files h-full flex flex-col relative">
     <div class="flex flex-row items-center border-b px-4 py-2 gap-2 flex-wrap">
-      <button class="tool" :disabled="busy" :title="`Send .89* files to the folder ${folder}`" @click="sendFiles">Send to {{ folder }}…</button>
+      <button class="tool" :disabled="busy" :title="`Send .${family}* files to the folder ${folder}`" @click="sendFiles">Send to {{ folder }}…</button>
       <button class="tool" :disabled="busy" @click="newFolderOpen = !newFolderOpen">New folder</button>
       <button class="tool" :disabled="busy || !selected.length" title="Save the selected variables on this computer" @click="download">Download{{ selected.length ? ` ${selected.length}` : '' }}</button>
       <button class="tool" :disabled="busy || !selected.length" @click="confirmDelete = true">Delete</button>
@@ -67,7 +67,7 @@
     </div>
 
     <progress-dialog v-if="progress" :title="progressTitle" :percent="percent" :detail="progressDetail"
-                     note="Keep the calculator on its HOME screen, with StarPilot-89 quit, until this finishes."/>
+                     :note="progressNote"/>
   </div>
 </template>
 
@@ -133,6 +133,15 @@ export default class Ti89Files extends Vue {
     return p && p.total ? Math.min(100, (p.done / p.total) * 100) : null;
   }
 
+  // On the cable, replacing archived variables can make the calculator ask whether to
+  // garbage-collect its archive; the transfer waits for the answer (src-tauri/src/ti89/dbus.rs).
+  get progressNote() {
+    const note = 'Keep the calculator on its HOME screen, with StarPilot-89 quit, until this finishes.';
+    return this.device?.ti89Info?.cable
+      ? `${note} If the calculator asks about garbage collection, press ENTER on the calculator to answer Yes.`
+      : note;
+  }
+
   get progressDetail() {
     const p = this.progress;
     if (!p) return '';
@@ -166,7 +175,12 @@ export default class Ti89Files extends Vue {
   }
 
   ext(t: number) {
-    return TYPES[t]?.[1] || '89?';
+    return (TYPES[t]?.[1] || '89?').replace(/^89/, this.family);
+  }
+
+  // The calculator's files' endings: .89p, or on the cable .9xp (TI-92 Plus) or .v2p (Voyage 200).
+  get family() {
+    return this.device?.ti89Info?.family || '89';
   }
 
   formatSize(n: number) {
@@ -216,6 +230,7 @@ export default class Ti89Files extends Vue {
     if (!this.folders.some(f => f.name === this.folder) && this.folders.length) this.folder = this.folders[0].name;
     const info = await invoke('ti89_info', this.devId) as Ti89Info;
     this.$set(this.$devices.devices[this.dev], 'ti89Info', info);
+    if (info.cable) this.$set(this.$devices.devices[this.dev], 'name', `${info.name} (SilverLink)`);
   }
 
   async send(paths: string[]) {
@@ -231,10 +246,17 @@ export default class Ti89Files extends Vue {
     });
   }
 
+  // The cable also takes the TI-92 Plus's and Voyage 200's files.
+  get sendExtensions() {
+    const ends = ['e', 'l', 'm', 'c', 't', 's', 'd', 'a', 'i', 'p', 'f', 'x', 'y', 'z'];
+    const families = this.device?.ti89Info?.cable ? ['89', '9x', 'v2'] : ['89'];
+    return [...families.flatMap(f => ends.map(e => f + e)), 'tig'];
+  }
+
   async sendFiles() {
     const files = await openDialog({
       multiple: true,
-      filters: [{name: 'TI-89 variables', extensions: ['89e', '89l', '89m', '89c', '89t', '89s', '89d', '89a', '89i', '89p', '89f', '89x', '89y', '89z', 'tig']}],
+      filters: [{name: 'TI-89 variables', extensions: this.sendExtensions}],
     }) as string[] | string | null;
     if (!files) return;
     await this.send(Array.isArray(files) ? files : [files]);

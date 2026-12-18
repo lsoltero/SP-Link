@@ -140,6 +140,39 @@ pub fn os_data(f: &[u8]) -> Result<(String, Vec<u8>), String> {
   Ok((format!("{:x}.{:02x}", f[8], f[9]), data.to_vec()))
 }
 
+/// Whether a file name looks like something `load` reads, from any of the three families the
+/// SilverLink cable serves: `.89?`, `.9x?` (TI-92 Plus), `.v2?` (Voyage 200), and `.tig`.
+pub fn is_variable_file_any(name: &str) -> bool {
+  let lower = name.to_ascii_lowercase();
+  match lower.rsplit_once('.') {
+    Some((_, ext)) if ext == "tig" => true,
+    Some((_, ext)) if ext.len() == 3 => {
+      let (family, last) = ext.split_at(2);
+      matches!(family, "89" | "9x" | "v2") && last != "u" && last != "k"
+    }
+    _ => false,
+  }
+}
+
+/// A variable type's file extension for a calculator family ("89", "9x" or "v2").
+pub fn ext_for(family: &str, typ: u8) -> String {
+  format!("{}{}", family, type_info(typ).1.get(2..).unwrap_or(""))
+}
+
+/// `write_89` with another family's signature (`**TI92P*`, `**V200**`): the layout is the same.
+pub fn write_9x(
+  signature: &[u8; 8],
+  folder: &str,
+  name: &str,
+  typ: u8,
+  archived: bool,
+  data: &[u8],
+) -> Vec<u8> {
+  let mut f = write_89(folder, name, typ, archived, data);
+  f[..8].copy_from_slice(signature);
+  f
+}
+
 fn pad8(s: &str) -> Vec<u8> {
   let mut v = s.as_bytes().to_vec();
   v.resize(8, 0);
@@ -187,6 +220,22 @@ mod tests {
     damaged[last] ^= 1;
     assert!(parse_89(&damaged).is_err());
     assert!(parse_89(b"**TI89**").is_err());
+  }
+
+  #[test]
+  fn families() {
+    assert!(is_variable_file_any("spinit.v2z"));
+    assert!(is_variable_file_any("spinit.9XZ"));
+    assert!(is_variable_file_any("spinit.89z"));
+    assert!(is_variable_file_any("StarPilot.tig"));
+    assert!(!is_variable_file_any("os.v2u"));
+    assert!(!is_variable_file_any("app.9xk"));
+    assert!(!is_variable_file_any("notes.txt"));
+    assert_eq!(ext_for("v2", 0x21), "v2z");
+    assert_eq!(ext_for("9x", 0x0C), "9xs");
+    let f = write_9x(b"**V200**", "main", "x", 0x0C, false, &[0, 1, 0x2D]);
+    assert!(f.starts_with(b"**V200**"));
+    assert_eq!(parse_89(&f).unwrap()[0].data, vec![0, 1, 0x2D]);
   }
 
   #[test]
