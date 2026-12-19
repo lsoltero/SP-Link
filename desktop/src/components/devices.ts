@@ -284,17 +284,23 @@ class Devices extends Vue implements GenericDevices {
         if (typeof dev === 'string') dev = stringToDev(dev);
         if (this.devices[devToString(dev)]?.isTi89) {
             const ti89Info = await invoke('ti89_open', {...dev}) as Ti89Info;
-            const d = this.devices[devToString(dev)];
-            this.$set(d, 'ti89Info', ti89Info);
-            // The cable is listed by the calculator on it, once one answers.
-            if (ti89Info.cable) this.$set(d, 'name', `${ti89Info.name} (SilverLink)`);
-            if (d.error) this.$delete(d, 'error');
+            this.ti89Answered(devToString(dev), ti89Info);
             return;
         }
         const info = await invoke('open_device', {...dev});
         const device = this.devices[devToString(dev)];
         this.$set(device, 'info', info);
         // It answered: a "not responding" from an earlier try no longer holds.
+        if (device.error) this.$delete(device, 'error');
+    }
+
+    // A TI-89 answered with its info: show it, and an earlier "doesn't answer" is over.
+    ti89Answered(dev: string, info: Ti89Info) {
+        const device = this.devices[dev];
+        if (!device) return;
+        this.$set(device, 'ti89Info', info);
+        // The cable is listed by the calculator on it, which may be another one now.
+        if (info.cable) this.$set(device, 'name', `${info.name} (SilverLink)`);
         if (device.error) this.$delete(device, 'error');
     }
 

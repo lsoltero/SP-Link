@@ -150,7 +150,8 @@ export default class Ti89Files extends Vue {
     return `${p.name}   ${fileSize(p.done)} of ${fileSize(p.total)}`;
   }
 
-  // Register (StarPilotPanel) bumps listVersion when it has sent StarPilot-89.
+  // Register (StarPilotPanel) bumps listVersion when it has sent StarPilot-89, and Refresh
+  // (Ti89Panel) on the cable, where another calculator may be on it now.
   @Watch('device.listVersion')
   onListVersion() {
     if (!this.busy) this.run('Reading the calculator…', async () => undefined);
@@ -230,8 +231,7 @@ export default class Ti89Files extends Vue {
     this.loaded = true;
     if (!this.folders.some(f => f.name === this.folder) && this.folders.length) this.folder = this.folders[0].name;
     const info = await invoke('ti89_info', this.devId) as Ti89Info;
-    this.$set(this.$devices.devices[this.dev], 'ti89Info', info);
-    if (info.cable) this.$set(this.$devices.devices[this.dev], 'name', `${info.name} (SilverLink)`);
+    (this.$devices as typeof devices).ti89Answered(this.dev, info);
   }
 
   async send(paths: string[]) {

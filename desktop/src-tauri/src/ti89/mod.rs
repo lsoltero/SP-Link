@@ -105,9 +105,26 @@ fn store_cable_info(dev: DevId, info: &Info) {
 /// use this, so a calculator pulled off the cable and put back (or another one put on) is
 /// found without replugging the cable.
 fn reconnect_cable(dev: DevId, link: &mut dbus::Link) -> Result<CableInfo, SerializedError> {
-  let info = link.reconnect()?;
+  let info = link.reconnect().map_err(|e| log_no_answer(dev, e))?;
   store_cable_info(dev, &info);
   Ok(cable_info(link, info))
+}
+
+/// For the helpdesk: what each try at greeting the cable's calculator got.
+fn log_no_answer(dev: DevId, e: dbus::Error) -> dbus::Error {
+  if let dbus::Error::NoAnswer(why) = &e {
+    crate::applog::line(&format!("cable {}:{}: no answer ({})", dev.bus_number, dev.address, why));
+  }
+  e
+}
+
+/// If the calculator didn't answer the last greeting, greet it again before a transfer or a
+/// change: it may have been put back on the cable since.
+fn greet_if_lost(link: &mut dbus::Link) -> Result<(), dbus::Error> {
+  if link.lost() {
+    link.reconnect()?;
+  }
+  Ok(())
 }
 
 /// Open the SilverLink cable: which calculator is on it, its OS and its ID (dbus.rs).
@@ -116,7 +133,8 @@ fn open_cable(
   address: u8,
   device: &rusb::Device<rusb::GlobalContext>,
 ) -> Result<Opened, SerializedError> {
-  let mut link = dbus::Link::open(device)?;
+  let mut link =
+    dbus::Link::open(device).map_err(|e| log_no_answer(dev_id(bus_number, address), e))?;
   let info = link.info()?;
   // For the helpdesk: the model and its OS, never the ID.
   crate::applog::line(&format!(
@@ -197,13 +215,13 @@ pub fn ti89_list<R: Runtime>(
     if let Some(cable) = get_cable(dev) {
       // A listing only reads: if it fails, greet the calculator again and list once more.
       let mut link = cable.lock().unwrap();
-      return match link.list() {
-        Ok(list) => Ok(list),
-        Err(_) => {
-          reconnect_cable(dev, &mut link)?;
-          Ok(link.list()?)
+      if !link.lost() {
+        if let Ok(list) = link.list() {
+          return Ok(list);
         }
-      };
+      }
+      reconnect_cable(dev, &mut link)?;
+      return Ok(link.list()?);
     }
     let link = get_link(dev)?;
     let list = link.lock().unwrap().list()?;
@@ -317,6 +335,7 @@ fn tracked_cable<T, R: Runtime + 'static>(
   tracker: &Tracker<R>,
   op: impl FnOnce(&mut dbus::Link) -> Result<T, SerializedError>,
 ) -> Result<T, SerializedError> {
+  greet_if_lost(link)?;
   let t = tracker.clone();
   link.set_progress(Some(Box::new(move |n| t.add(n))));
   let res = op(link);
@@ -467,6 +486,7 @@ fn send_vars_cable<R: Runtime + 'static>(
   tracker: &Tracker<R>,
   vars: &[Outgoing],
 ) -> Result<Vec<String>, SerializedError> {
+  greet_if_lost(link)?;
   let existing = link.list()?;
   tracked_cable(link, tracker, |link| {
     let mut sent = Vec::new();
@@ -748,7 +768,9 @@ pub fn ti89_delete<R: Runtime>(
   let dev = dev_id(bus_number, address);
   crate::run_io(&window, dev, "ti89_delete", Some(crate::QUICK_TIMEOUT), move || {
     if let Some(cable) = get_cable(dev) {
-      cable.lock().unwrap().delete_var(&folder, &name, typ)?;
+      let mut link = cable.lock().unwrap();
+      greet_if_lost(&mut link)?;
+      link.delete_var(&folder, &name, typ)?;
       return Ok(());
     }
     let link = get_link(dev)?;
@@ -777,7 +799,9 @@ pub fn ti89_new_folder<R: Runtime>(
       );
     }
     if let Some(cable) = get_cable(dev) {
-      cable.lock().unwrap().new_folder(&name)?;
+      let mut link = cable.lock().unwrap();
+      greet_if_lost(&mut link)?;
+      link.new_folder(&name)?;
       return Ok(());
     }
     let link = get_link(dev)?;

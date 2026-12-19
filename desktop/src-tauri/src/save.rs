@@ -47,7 +47,8 @@ fn create_new(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
     };
     match OpenOptions::new().write(true).create_new(true).open(&dest) {
       Ok(file) => {
-        if n > 1 {
+        // (The tests share the user's log.)
+        if n > 1 && !cfg!(test) {
           crate::applog::line(&format!("download: a name was taken, saved as number {}", n));
         }
         return Ok((dest, file));

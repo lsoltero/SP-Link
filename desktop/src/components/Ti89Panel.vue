@@ -46,6 +46,7 @@
 import {Component, Prop, Vue} from 'vue-property-decorator';
 import {invoke} from '@tauri-apps/api/tauri';
 import fileSize from 'filesize';
+import type devices from '@/components/devices';
 import type {Ti89Info} from '@/components/devices';
 import StarPilotPanel from '@/components/StarPilotPanel.vue';
 import Ti89OsUpdate from '@/components/Ti89OsUpdate.vue';
@@ -80,12 +81,10 @@ export default class Ti89Panel extends Vue {
     try {
       const [busNumber, address] = this.dev.split(':').map(Number);
       const info = await invoke('ti89_info', {busNumber, address}) as Ti89Info;
-      this.$set(this.$devices.devices[this.dev], 'ti89Info', info);
-      // On the cable, Refresh greets the calculator again: it answered, so an earlier error is past.
-      if (info.cable) {
-        this.$set(this.$devices.devices[this.dev], 'name', `${info.name} (SilverLink)`);
-        if (this.error) this.$delete(this.$devices.devices[this.dev], 'error');
-      }
+      (this.$devices as typeof devices).ti89Answered(this.dev, info);
+      // On the cable, Refresh greets the calculator again, and it may be another one: list it too.
+      const device = this.$devices.devices[this.dev];
+      if (info.cable && device) this.$set(device, 'listVersion', (device.listVersion || 0) + 1);
       this.$emit('refreshed');
     } catch (e) {
       console.error(e);

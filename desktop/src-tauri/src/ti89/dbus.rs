@@ -138,8 +138,9 @@ impl Model {
 /// What can go wrong talking to the calculator.
 #[derive(Debug)]
 pub enum Error {
-  /// Nothing answered on the cable (no calculator, off, or not listening).
-  NoAnswer,
+  /// Nothing answered on the cable (no calculator, off, or not listening), and what each try
+  /// got, for the log.
+  NoAnswer(String),
   /// The calculator said it is busy (not on its HOME screen).
   Busy(Model),
   /// The calculator turned the request down (SKP): its code (cmd68k.cc dbus_errors).
@@ -157,11 +158,11 @@ pub enum Error {
 impl std::fmt::Display for Error {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Error::NoAnswer => write!(
+      Error::NoAnswer(_) => write!(
         f,
-        "The calculator doesn't answer. Make sure it is on and the cable is pushed fully into \
-         its link port. Then on the calculator open VAR-LINK (on a TI-89, press 2nd then the \
-         minus key), press F3 (Receive), then ESC, then HOME, and try again."
+        "The calculator doesn't answer. Make sure it is on and showing its HOME screen, and the \
+         cable is pushed fully into its link port, then try again. If that doesn't help, unplug \
+         the cable from the computer, plug it back in, and try again."
       ),
       Error::Busy(model) => write!(
         f,
@@ -235,7 +236,9 @@ struct Packet {
 
 /// An open SilverLink with a calculator on it.
 pub struct Link {
-  h: DeviceHandle<GlobalContext>,
+  device: rusb::Device<GlobalContext>,
+  /// None only while the cable is being opened afresh, or if that failed.
+  h: Option<DeviceHandle<GlobalContext>>,
   ep_in: u8,
   ep_out: u8,
   max_ps: usize,
@@ -248,10 +251,120 @@ pub struct Link {
   info: Info,
   /// Told the size of each piece of a packet sent or received, for a progress bar.
   progress: Option<Box<dyn FnMut(usize) + Send>>,
+  /// The last greeting failed: the calculator was off, or off the cable.
+  lost: bool,
+}
+
+/// Why one try at greeting the calculator failed.
+enum Ask {
+  Write(rusb::Error),
+  Read(rusb::Error),
+  /// Something came that isn't a calculator's ACK.
+  Junk(&'static str),
+  /// It answered RDY, then something SP-Link did not expect.
+  Odd(String),
+  /// No use asking again.
+  Final(Error),
+}
+
+/// After RDY: USB trouble counts as the cable's, silence as silence, anything else is odd.
+impl From<Error> for Ask {
+  fn from(e: Error) -> Self {
+    match e {
+      Error::Usb(rusb::Error::Timeout) => Ask::Read(rusb::Error::Timeout),
+      Error::Usb(e) => Ask::Write(e),
+      Error::Protocol(s) => Ask::Odd(s),
+      e => Ask::Odd(e.to_string()),
+    }
+  }
+}
+
+impl std::fmt::Display for Ask {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Ask::Write(e) => write!(f, "write: {:?}", e),
+      Ask::Read(rusb::Error::Timeout) => write!(f, "silence"),
+      Ask::Read(e) => write!(f, "read: {:?}", e),
+      Ask::Junk(s) => write!(f, "{}", s),
+      Ask::Odd(s) => write!(f, "odd: {}", s),
+      Ask::Final(e) => write!(f, "{}", e),
+    }
+  }
+}
+
+/// What to do to the cable before the next try.
+#[derive(Debug, PartialEq)]
+enum Mend {
+  Nothing,
+  /// Clear the receiving side's stall.
+  ClearHalt,
+  /// Reset the cable and open it afresh.
+  Reset,
+}
+
+/// The state of one greeting's tries.
+struct Tries {
+  /// The greeting before this one failed too: the cable itself may be stuck.
+  failed_before: bool,
+  count: u32,
+  halted: bool,
+  reset: bool,
+}
+
+impl Tries {
+  /// The cable is reset at most once in a greeting: when its sending side has stalled (Pipe or
+  /// timeout on the write: seen on 17 and 18 Dec), when its receiving side stays stalled after
+  /// clearing that, or, when the greeting before failed too, after two tries of any kind. (After
+  /// a memory reset a TI-89 was not found again until the cable was replugged: 2026-12-19.) On
+  /// a first silence it is left alone: most likely there is no calculator on it.
+  fn mend(&mut self, failed: &Ask) -> Mend {
+    self.count += 1;
+    let stalled = match failed {
+      Ask::Write(_) => true,
+      Ask::Read(rusb::Error::Timeout) => false,
+      Ask::Read(_) if !self.halted => {
+        self.halted = true;
+        return Mend::ClearHalt;
+      }
+      Ask::Read(_) => true,
+      _ => false,
+    };
+    if !self.reset && (stalled || (self.failed_before && self.count >= 2)) {
+      self.reset = true;
+      return Mend::Reset;
+    }
+    Mend::Nothing
+  }
+}
+
+/// Call `ask` until it gives an answer or an error, at least `gap` apart, starting no new try
+/// once `total` has passed: None then.
+fn keep_asking<T>(
+  total: Duration,
+  gap: Duration,
+  mut ask: impl FnMut() -> Result<Option<T>>,
+) -> Result<Option<T>> {
+  let start = Instant::now();
+  loop {
+    let asked = Instant::now();
+    if let Some(answer) = ask()? {
+      return Ok(Some(answer));
+    }
+    if start.elapsed() >= total {
+      return Ok(None);
+    }
+    if let Some(left) = gap.checked_sub(asked.elapsed()) {
+      std::thread::sleep(left);
+    }
+  }
 }
 
 /// How long to wait for a calculator to answer RDY: TiLP's default (DFLT_TIMEOUT, 1.5 s).
 const HELLO_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long to go on asking: no new RDY after this, so about 7 s in all.
+const HELLO_FOR: Duration = Duration::from_millis(5500);
+/// From one RDY to the next, at least.
+const HELLO_GAP: Duration = Duration::from_millis(500);
 /// How long to wait for any other answer: archiving a variable can take the calculator a few
 /// seconds.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -286,14 +399,9 @@ impl Link {
     if ep_in == 0 || ep_out == 0 {
       return protocol("the cable has no bulk endpoints".into());
     }
-    let mut h = device.open()?;
-    let _ = h.set_active_configuration(1);
-    h.claim_interface(0)?;
-    // tigl_reset: clear both endpoints' halt.
-    let _ = h.clear_halt(ep_out);
-    let _ = h.clear_halt(ep_in);
     let mut link = Link {
-      h,
+      device: device.open()?.device(),
+      h: None,
       ep_in,
       ep_out,
       max_ps: max_ps.max(1),
@@ -304,7 +412,9 @@ impl Link {
       ams: (0, 0),
       info: Info::default(),
       progress: None,
+      lost: false,
     };
+    link.connect()?;
     link.hello()?;
     Ok(link)
   }
@@ -315,34 +425,53 @@ impl Link {
     self.rpos = 0;
     let mut buf = vec![0u8; self.max_ps];
     for _ in 0..20 {
-      match self
-        .h
-        .read_bulk(self.ep_in, &mut buf, Duration::from_millis(50))
-      {
+      let h = match self.h.as_ref() {
+        Some(h) => h,
+        None => return,
+      };
+      match h.read_bulk(self.ep_in, &mut buf, Duration::from_millis(50)) {
         Ok(n) if n > 0 => continue,
         _ => break,
       }
     }
   }
 
-  /// link_usb1.cc slv_reset: clear both endpoints' halt, reset the cable on USB, wait 500 ms,
-  /// and claim it again. Only the cable is reset; nothing reaches the calculator.
-  fn reset_cable(&mut self) -> Result<()> {
-    let _ = self.h.clear_halt(self.ep_out);
-    let _ = self.h.clear_halt(self.ep_in);
-    let _ = self.h.reset();
-    std::thread::sleep(Duration::from_millis(500));
-    let _ = self.h.release_interface(0);
-    self.h.claim_interface(0)?;
+  fn usb(&mut self) -> Result<&mut DeviceHandle<GlobalContext>> {
+    self.h.as_mut().ok_or(Error::Usb(rusb::Error::NotFound))
+  }
+
+  /// Close the cable if it is open, and open it afresh (link_usb1.cc slv_open).
+  fn connect(&mut self) -> Result<()> {
+    self.h = None;
     self.rbuf.clear();
     self.rpos = 0;
+    let mut h = self.device.open()?;
+    let _ = h.set_active_configuration(1);
+    h.claim_interface(0)?;
+    // tigl_reset: clear both endpoints' halt.
+    let _ = h.clear_halt(self.ep_out);
+    let _ = h.clear_halt(self.ep_in);
+    self.h = Some(h);
     Ok(())
+  }
+
+  /// link_usb1.cc slv_reset: clear both endpoints' halt, reset the cable on USB, wait 500 ms,
+  /// then close it and open it afresh: the old handle may not work after a reset. Only the
+  /// cable is reset; nothing reaches the calculator.
+  fn reset_cable(&mut self) -> Result<()> {
+    let (ep_out, ep_in) = (self.ep_out, self.ep_in);
+    if let Some(h) = self.h.as_mut() {
+      let _ = h.clear_halt(ep_out);
+      let _ = h.clear_halt(ep_in);
+      let _ = h.reset();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    self.connect()
   }
 
   /// Greet the calculator again (RDY, VER, ID list), as on opening: after it was pulled off the
   /// cable and put back, or another one put on. What it says replaces what was known.
   pub fn reconnect(&mut self) -> Result<Info> {
-    self.timeout = HELLO_TIMEOUT;
     self.hello()?;
     Ok(self.info.clone())
   }
@@ -370,7 +499,8 @@ impl Link {
   fn write(&mut self, data: &[u8]) -> Result<()> {
     let mut off = 0;
     while off < data.len() {
-      off += self.h.write_bulk(self.ep_out, &data[off..], self.timeout)?;
+      let (ep, timeout) = (self.ep_out, self.timeout);
+      off += self.usb()?.write_bulk(ep, &data[off..], timeout)?;
     }
     Ok(())
   }
@@ -383,7 +513,8 @@ impl Link {
       let start = Instant::now();
       let mut buf = vec![0u8; self.max_ps];
       loop {
-        let n = self.h.read_bulk(self.ep_in, &mut buf, self.timeout)?;
+        let (ep, timeout) = (self.ep_in, self.timeout);
+        let n = self.usb()?.read_bulk(ep, &mut buf, timeout)?;
         if n > 0 {
           self.rbuf = buf[..n].to_vec();
           self.rpos = 0;
@@ -500,73 +631,124 @@ impl Link {
     self.send(MID_PC, CMD_ACK, None)
   }
 
+  /// Whether the last greeting failed, so that the calculator must be greeted again (reconnect)
+  /// before anything else is asked of it.
+  pub fn lost(&self) -> bool {
+    self.lost
+  }
+
+  /// One RDY, and its ACK from a TI-89 or TI-92 Plus family calculator. Input left over is
+  /// thrown away first.
+  fn ask_ready(&mut self) -> std::result::Result<Packet, Ask> {
+    self.drain();
+    self.send(MID_PC_ANY, CMD_RDY, None).map_err(|e| match e {
+      Error::Usb(e) => Ask::Write(e),
+      _ => Ask::Write(rusb::Error::Other),
+    })?;
+    match self.recv() {
+      Ok(p) if p.cmd == CMD_ACK && (p.mid == MID_TI89 || p.mid == MID_TI92P) => Ok(p),
+      Ok(_) => Err(Ask::Junk("another answer")),
+      Err(Error::Usb(e)) => Err(Ask::Read(e)),
+      Err(_) => Err(Ask::Junk("a damaged answer")),
+    }
+  }
+
   /// RDY (are you there, and which family), then VER (which model, OS, boot, battery), then
-  /// the ID list. Nothing here changes the calculator.
+  /// the ID list, tried again for about 6 s. Nothing here changes the calculator.
+  ///
+  /// A TI-89 that has just refused something (SKP) ignores RDY for a few seconds, then may send
+  /// a stray byte (seen 2026-12-18). Going by the clock, not by a number of tries: while a
+  /// calculator is being put on the cable, or is waking up, the cable can fail or give junk at
+  /// once, and four tries were over in no time (seen 2026-12-19: "doesn't answer" after 0.0 s
+  /// with a calculator there).
   fn hello(&mut self) -> Result<()> {
-    // probe.cc ticalcs_probe_calc_1: RDY to any calculator; the ACK's machine ID says which
-    // family. Asked up to 4 times, about 6 s in all: a TI-89 that has just refused something
-    // (SKP) ignores RDY for a few seconds, then may send a stray byte (seen 2026-12-18). Input
-    // left over is thrown away before each RDY, and an answer that isn't an ACK from a TI-89
-    // or TI-92 Plus family calculator is asked again. A cable whose sending side has stalled
-    // (Pipe or timeout on the write: seen on 17 and 18 Dec) is reset, as TiLP's slv_reset
-    // does, once.
-    let mut answer = None;
-    let mut reset = false;
-    for _ in 0..4 {
-      self.drain();
-      match self.send(MID_PC_ANY, CMD_RDY, None) {
-        Err(Error::Usb(rusb::Error::NoDevice)) => return Err(Error::Usb(rusb::Error::NoDevice)),
-        Err(_) if !reset => {
-          reset = true;
-          self.reset_cable()?;
-          continue;
+    let mut tries = Tries {
+      failed_before: std::mem::replace(&mut self.lost, true),
+      count: 0,
+      halted: false,
+      reset: false,
+    };
+    self.timeout = HELLO_TIMEOUT;
+    let mut why: Vec<String> = Vec::new();
+    let mut odd = None;
+    let found = keep_asking(HELLO_FOR, HELLO_GAP, || {
+      let failed = match self.greet() {
+        Ok(()) => return Ok(Some(())),
+        Err(Ask::Final(e)) => return Err(e),
+        Err(Ask::Write(rusb::Error::NoDevice)) | Err(Ask::Read(rusb::Error::NoDevice)) => {
+          return Err(Error::Usb(rusb::Error::NoDevice))
         }
-        Err(_) => continue,
+        Err(f) => f,
+      };
+      why.push(failed.to_string());
+      let mended = match tries.mend(&failed) {
+        Mend::Nothing => Ok(()),
+        Mend::ClearHalt => {
+          let ep = self.ep_in;
+          self.usb().map(|h| drop(h.clear_halt(ep)))
+        }
+        Mend::Reset => {
+          why.push("cable reset".into());
+          self.reset_cable()
+        }
+      };
+      match mended {
+        Err(Error::Usb(rusb::Error::NoDevice)) => return Err(Error::Usb(rusb::Error::NoDevice)),
+        Err(e) => why.push(format!("cable: {}", e)),
         Ok(()) => {}
       }
-      match self.recv() {
-        Ok(p) if p.cmd == CMD_ACK && (p.mid == MID_TI89 || p.mid == MID_TI92P) => {
-          answer = Some(p);
-          break;
-        }
-        Err(Error::Usb(rusb::Error::NoDevice)) => return Err(Error::Usb(rusb::Error::NoDevice)),
-        _ => continue,
-      }
+      odd = match failed {
+        Ask::Odd(s) => Some(s),
+        _ => None,
+      };
+      Ok(None)
+    })?;
+    if found.is_none() {
+      return Err(match odd {
+        Some(s) => Error::Protocol(s),
+        None => Error::NoAnswer(why.join(", ")),
+      });
     }
-    let rdy = answer.ok_or(Error::NoAnswer)?;
+    self.timeout = TIMEOUT;
+    self.lost = false;
+    Ok(())
+  }
+
+  /// One try at the greeting. probe.cc ticalcs_probe_calc_1: RDY to any calculator; the ACK's
+  /// machine ID says which family.
+  fn greet(&mut self) -> std::result::Result<(), Ask> {
+    if self.h.is_none() {
+      self.connect()?;
+    }
+    let rdy = self.ask_ready()?;
     // RDY's status: bit 0 of its high byte is "not ready" (calc_9x.cc is_ready).
     if (rdy.len >> 8) & 1 != 0 {
-      return Err(Error::Busy(if rdy.mid == MID_TI92P {
+      return Err(Ask::Final(Error::Busy(if rdy.mid == MID_TI92P {
         Model::Ti92Plus
       } else {
         Model::Ti89
-      }));
+      })));
     }
-    self.timeout = TIMEOUT;
 
-    // calc_9x.cc get_version: VER, ACK, CTS, ACK, XDP, ACK.
-    self.send(MID_PC, CMD_VER, None)?;
-    self.expect_ack()?;
-    self.send(MID_PC, CMD_CTS, None)?;
-    self.expect_ack()?;
-    let v = self.expect(CMD_XDP)?.data;
-    self.ack()?;
-    if v.len() < 14 {
-      return protocol(format!("a version answer of {} bytes", v.len()));
-    }
+    let v = self.version()?;
     self.model = match v[13] {
       1 => Model::Ti92Plus,
       3 => Model::Ti89,
       8 => Model::Voyage200,
       9 => Model::Ti89Titanium,
-      other => return protocol(format!("an unknown calculator (hardware {})", other)),
+      other => {
+        return Err(Ask::Final(Error::Protocol(format!(
+          "an unknown calculator (hardware {})",
+          other
+        ))))
+      }
     };
     if self.model.mid() != rdy.mid {
-      return protocol(format!(
+      return Err(Ask::Odd(format!(
         "the calculator says it is a {} but answered as machine {:#04x}",
         self.model.name(),
         rdy.mid
-      ));
+      )));
     }
     self.ams = (v[0], v[1]);
     self.info = Info {
@@ -582,6 +764,20 @@ impl Link {
     };
     self.info.id = self.id_list()?;
     Ok(())
+  }
+
+  /// calc_9x.cc get_version: VER, ACK, CTS, ACK, XDP, ACK. At least 14 bytes.
+  fn version(&mut self) -> Result<Vec<u8>> {
+    self.send(MID_PC, CMD_VER, None)?;
+    self.expect_ack()?;
+    self.send(MID_PC, CMD_CTS, None)?;
+    self.expect_ack()?;
+    let v = self.expect(CMD_XDP)?.data;
+    self.ack()?;
+    if v.len() < 14 {
+      return protocol(format!("a version answer of {} bytes", v.len()));
+    }
+    Ok(v)
   }
 
   /// calc_9x.cc's request: REQ, ACK, VAR, ACK, CTS, ACK, XDP, ACK, EOT, ACK. The VAR's data
@@ -626,15 +822,7 @@ impl Link {
   /// What the calculator said about itself when the cable was opened, with the battery read
   /// again. (DBUS has no free-memory request: `ram_*` and `flash_*` stay 0.)
   pub fn info(&mut self) -> Result<Info> {
-    self.send(MID_PC, CMD_VER, None)?;
-    self.expect_ack()?;
-    self.send(MID_PC, CMD_CTS, None)?;
-    self.expect_ack()?;
-    let v = self.expect(CMD_XDP)?.data;
-    self.ack()?;
-    if v.len() < 14 {
-      return protocol(format!("a version answer of {} bytes", v.len()));
-    }
+    let v = self.version()?;
     self.info.battery_ok = v[4] != 1;
     Ok(self.info.clone())
   }
@@ -841,6 +1029,66 @@ impl Link {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn keeps_asking() {
+    let ms = Duration::from_millis;
+    // Tries that fail at once don't use up the time: it goes on asking, `gap` apart.
+    let (start, mut tries) = (Instant::now(), 0);
+    let none: Option<()> = keep_asking(ms(200), ms(40), || {
+      tries += 1;
+      Ok(None)
+    })
+    .unwrap();
+    assert!(none.is_none() && start.elapsed() >= ms(200));
+    assert!((3..=7).contains(&tries), "{} tries", tries);
+
+    // A calculator that answers late is found, and nothing is asked after that.
+    let mut tries = 0;
+    let found = keep_asking(ms(5000), ms(1), || {
+      tries += 1;
+      Ok(if tries == 5 { Some(tries) } else { None })
+    });
+    assert_eq!((found.unwrap(), tries), (Some(5), 5));
+
+    // The cable gone: no more tries.
+    let mut tries = 0;
+    let gone = keep_asking(ms(5000), ms(1), || -> Result<Option<()>> {
+      tries += 1;
+      Err(Error::Usb(rusb::Error::NoDevice))
+    });
+    assert!(gone.is_err() && tries == 1);
+  }
+
+  #[test]
+  fn mends_the_cable() {
+    use rusb::Error::{Pipe, Timeout};
+    let tries = |failed_before| Tries {
+      failed_before,
+      count: 0,
+      halted: false,
+      reset: false,
+    };
+    // Silence on the first greeting: the cable is left alone however long it lasts.
+    let mut t = tries(false);
+    assert!((0..20).all(|_| t.mend(&Ask::Read(Timeout)) == Mend::Nothing));
+    // A stalled sending side: reset at once, and only once.
+    let mut t = tries(false);
+    assert_eq!(t.mend(&Ask::Write(Pipe)), Mend::Reset);
+    assert_eq!(t.mend(&Ask::Write(Pipe)), Mend::Nothing);
+    // A stalled receiving side: cleared, then reset if that didn't help.
+    let mut t = tries(false);
+    assert_eq!(t.mend(&Ask::Read(Pipe)), Mend::ClearHalt);
+    assert_eq!(t.mend(&Ask::Read(Pipe)), Mend::Reset);
+    assert_eq!(t.mend(&Ask::Read(Pipe)), Mend::Nothing);
+    // The greeting before failed too: a second silence or junk resets the cable.
+    let mut t = tries(true);
+    assert_eq!(t.mend(&Ask::Read(Timeout)), Mend::Nothing);
+    assert_eq!(t.mend(&Ask::Junk("another answer")), Mend::Reset);
+    assert_eq!(t.mend(&Ask::Read(Timeout)), Mend::Nothing);
+    // USB trouble after RDY is the cable's: reset.
+    assert_eq!(tries(false).mend(&Error::Usb(Pipe).into()), Mend::Reset);
+  }
 
   #[test]
   fn checksums_and_names() {
