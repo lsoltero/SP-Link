@@ -21,6 +21,7 @@ mod cmd;
 mod driver;
 mod osupdate;
 mod register;
+mod save;
 mod ti89;
 
 pub enum DeviceState {
@@ -558,7 +559,7 @@ impl<T: std::fmt::Display> From<T> for SerializedError {
 
 mod invoked {
   use std::fs::File;
-  use std::io::{Read, Write};
+  use std::io::Read;
   use std::path::PathBuf;
   use std::sync::{Arc, Mutex};
 
@@ -708,6 +709,8 @@ mod invoked {
     address: u8,
     path: (String, u64),
     dest: String,
+    // The user agreed to replace a file of this name in `dest`.
+    replace: bool,
     window: Window<R>,
   ) -> Result<impl Serialize, SerializedError> {
     let dev = DevId {
@@ -731,7 +734,7 @@ mod invoked {
         &window,
       )?;
       if let Some(name) = file.split('/').last() {
-        File::create(dest.join(name))?.write_all(&buf)?;
+        crate::save::save(&dest, name, &buf, replace)?;
       }
       Ok(())
     })
@@ -1099,6 +1102,7 @@ fn main() {
       ti89::ti89_open,
       ti89::ti89_info,
       ti89::ti89_list,
+      ti89::ti89_file_names,
       ti89::ti89_download,
       ti89::ti89_send,
       ti89::ti89_delete,
@@ -1111,6 +1115,7 @@ fn main() {
       osupdate::os_target,
       osupdate::download_os,
       register::register_starpilot,
+      save::files_exist,
       invoked::open_device,
       invoked::close_device,
       invoked::update_device,

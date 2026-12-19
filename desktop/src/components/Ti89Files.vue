@@ -78,6 +78,7 @@ import {listen} from '@tauri-apps/api/event';
 import {open as openDialog} from '@tauri-apps/api/dialog';
 import fileSize from 'filesize';
 import ProgressDialog from 'n-link-core/components/ProgressDialog.vue';
+import type devices from '@/components/devices';
 import type {Ti89Entry, Ti89Info} from '@/components/devices';
 
 const FOLDER = 0x1F;
@@ -267,8 +268,14 @@ export default class Ti89Files extends Vue {
     if (!dir) return;
     const vars = this.selected.map(v => ({folder: v.folder, name: v.name, typ: v.typ, archived: v.archived, size: v.size}));
     await this.run(`Downloading ${vars.length} variable${vars.length === 1 ? '' : 's'}`, async () => {
-      await invoke('ti89_download', {...this.devId, vars, dir});
-      this.note = `Downloaded ${vars.length} variable${vars.length === 1 ? '' : 's'} to ${dir}.`;
+      const names = await invoke('ti89_file_names', {...this.devId, vars}) as string[];
+      const answers = await (this.$devices as typeof devices).askReplace(dir, names);
+      const wanted = vars.map((v, i) => ({...v, file: names[i], replace: answers[i] === 'replace'}))
+          .filter((_, i) => answers[i] !== 'skip');
+      if (wanted.length) await invoke('ti89_download', {...this.devId, vars: wanted, dir});
+      const skipped = vars.length - wanted.length;
+      this.note = (wanted.length ? `Downloaded ${wanted.length} variable${wanted.length === 1 ? '' : 's'} to ${dir}.` : 'Nothing downloaded.') +
+          (skipped ? ` Skipped ${skipped} already there.` : '');
     });
   }
 

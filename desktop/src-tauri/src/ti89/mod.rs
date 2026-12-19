@@ -335,10 +335,47 @@ pub struct DownloadVar {
   typ: u8,
   archived: bool,
   size: u32,
+  /// The file to save it as, from `ti89_file_names`: the name the window checked the folder for.
+  #[serde(default)]
+  file: String,
+  /// The user agreed to replace that file.
+  #[serde(default)]
+  replace: bool,
 }
 
-/// Save variables as `.89*` files in the folder `dir`, named `name.89p` and so on (or
-/// `folder.name.89p` when two have the same name), with a progress bar.
+/// The files `vars` are saved as: `name.89p` and so on, or `folder.name.89p` when two have the
+/// same name. `ext` gives the ending for a type.
+fn file_names(vars: &[DownloadVar], ext: impl Fn(u8) -> String) -> Vec<String> {
+  vars
+    .iter()
+    .map(|v| {
+      let twice = vars.iter().filter(|o| o.name.eq_ignore_ascii_case(&v.name)).count() > 1;
+      if twice {
+        format!("{}.{}.{}", v.folder, v.name, ext(v.typ))
+      } else {
+        format!("{}.{}", v.name, ext(v.typ))
+      }
+    })
+    .collect()
+}
+
+/// The names `ti89_download` will save `vars` under, so that the window can ask before it
+/// replaces any. Reads nothing from the calculator.
+#[tauri::command(async)]
+pub fn ti89_file_names(
+  bus_number: u8,
+  address: u8,
+  vars: Vec<DownloadVar>,
+) -> Result<Vec<String>, SerializedError> {
+  if let Some(cable) = get_cable(dev_id(bus_number, address)) {
+    let model = cable.lock().unwrap().model();
+    return Ok(file_names(&vars, |typ| files::ext_for(model.file_prefix(), typ)));
+  }
+  Ok(file_names(&vars, |typ| files::type_info(typ).1.to_string()))
+}
+
+/// Save variables as `.89*` files in the folder `dir`, each as its `file`, with a
+/// progress bar. A file already there is replaced only where its `replace` says so.
 #[tauri::command(async)]
 pub fn ti89_download<R: Runtime>(
   bus_number: u8,
@@ -359,16 +396,8 @@ pub fn ti89_download<R: Runtime>(
         for v in &vars {
           tracker.step(&format!("{}\\{}", v.folder, v.name));
           let data = link.get_var(&v.folder, &v.name, v.typ)?;
-          let ext = files::ext_for(model.file_prefix(), v.typ);
-          let twice = vars.iter().filter(|o| o.name.eq_ignore_ascii_case(&v.name)).count() > 1;
-          let file = if twice {
-            format!("{}.{}.{}", v.folder, v.name, ext)
-          } else {
-            format!("{}.{}", v.name, ext)
-          };
-          let dest = std::path::Path::new(&dir).join(file);
           let bytes = files::write_9x(model.signature(), &v.folder, &v.name, v.typ, v.archived, &data);
-          std::fs::write(&dest, bytes)?;
+          crate::save::save(dir.as_ref(), &v.file, &bytes, v.replace)?;
         }
         Ok(())
       });
@@ -379,15 +408,8 @@ pub fn ti89_download<R: Runtime>(
       for v in &vars {
         tracker.step(&format!("{}\\{}", v.folder, v.name));
         let data = link.get_var(&v.folder, &v.name, v.typ)?;
-        let ext = files::type_info(v.typ).1;
-        let twice = vars.iter().filter(|o| o.name.eq_ignore_ascii_case(&v.name)).count() > 1;
-        let file = if twice {
-          format!("{}.{}.{}", v.folder, v.name, ext)
-        } else {
-          format!("{}.{}", v.name, ext)
-        };
-        let dest = std::path::Path::new(&dir).join(file);
-        std::fs::write(&dest, files::write_89(&v.folder, &v.name, v.typ, v.archived, &data))?;
+        let bytes = files::write_89(&v.folder, &v.name, v.typ, v.archived, &data);
+        crate::save::save(dir.as_ref(), &v.file, &bytes, v.replace)?;
       }
       Ok(())
     })
@@ -631,7 +653,7 @@ pub fn ti89_register<R: Runtime>(
   if let Some(os) = cable_os_too_old(dev) {
     return Err(SerializedError(format!(
       "StarPilot-89 needs OS 2.00 or later, and this calculator has OS {}. Update its OS \
-       first with TI's software (TI's knowledge base, article 12047), then try again.",
+       with TI's software first.",
       os
     )));
   }
@@ -767,9 +789,9 @@ pub fn ti89_new_folder<R: Runtime>(
 /// The OS SP-Link installs on a TI-89 Titanium: AMS 3.10 (2005), TI's last.
 const OS_VERSION: &str = "3.10";
 const OS_FILE: &str = "TI89Titanium_OS.89u";
-const OS_URL: &str = "https://education.ti.com/download/en/ed-tech/6633925F6176419197BF6CA051F5F7B4/1220AE887C2944FB824D351577A13021/TI89Titanium_OS.89u";
+const OS_URL: &str = "https://education.ti.com/-/media/TI89Titanium_OS.89u";
 /// TI's page for it, with its licence.
-const OS_PAGE: &str = "https://education.ti.com/en/software/details/en/6633925f6176419197bf6ca051f5f7b4/89ti89tioperatingsystem";
+const OS_PAGE: &str = "https://education.ti.com/en/software/details/en/6633925F6176419197BF6CA051F5F7B4/89ti89tioperatingsystem.html";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -847,4 +869,28 @@ pub fn ti89_send_os<R: Runtime>(
     tracker.step(&format!("OS {}", version));
     tracked(&mut link, &tracker, |link| Ok(link.send_os(&data)?))
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn download_names() {
+    let var = |folder: &str, name: &str, typ| DownloadVar {
+      folder: folder.into(),
+      name: name.into(),
+      typ,
+      archived: false,
+      size: 0,
+      file: String::new(),
+      replace: false,
+    };
+    let vars = [var("main", "x", 0x0C), var("sun", "X", 0x12), var("main", "y", 0x21)];
+    assert_eq!(
+      file_names(&vars, |t| files::type_info(t).1.to_string()),
+      ["main.x.89s", "sun.X.89p", "y.89z"]
+    );
+    assert_eq!(file_names(&vars[2..], |t| files::ext_for("v2", t)), ["y.v2z"]);
+  }
 }

@@ -10,8 +10,7 @@
     </p>
     <p v-if="info.cable && !info.amsOk" class="mt-2 p-2 rounded bg-yellow-100 text-yellow-900 text-sm">
       StarPilot-89 needs OS 2.00 or later, and this calculator has OS {{ info.osVersion }}.
-      Update its OS with TI's software first:
-      <a href="#" class="text-blue-600" @click.prevent="openTiUpdate">TI's instructions</a>.
+      Update its OS with TI's software first.
     </p>
     <br>
     <template v-if="!info.cable">
@@ -46,7 +45,6 @@
 <script lang="ts">
 import {Component, Prop, Vue} from 'vue-property-decorator';
 import {invoke} from '@tauri-apps/api/tauri';
-import {open} from '@tauri-apps/api/shell';
 import fileSize from 'filesize';
 import type {Ti89Info} from '@/components/devices';
 import StarPilotPanel from '@/components/StarPilotPanel.vue';
@@ -65,11 +63,6 @@ export default class Ti89Panel extends Vue {
 
   get error() {
     return this.$devices.devices[this.dev]?.error;
-  }
-
-  // TI's steps for updating a TI-89 or TI-92 Plus with AMS 2.0 or older (article 12047).
-  openTiUpdate() {
-    open('https://education.ti.com/en/customer-support/knowledge-base/other-graphing/troubleshooting-messages-unexpected-results/12047');
   }
 
   formatSize(n: number) {

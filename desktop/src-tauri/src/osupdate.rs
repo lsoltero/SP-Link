@@ -25,39 +25,41 @@ struct OsTarget {
   page: &'static str,
 }
 
-/// The newest OS TI offers for each model (checked 2026-12-04).
+/// The newest OS TI offers for each model (checked 2026-12-04; links 2026-12-19,
+/// after TI rebuilt its site).
 const TARGETS: &[OsTarget] = &[
   OsTarget {
     extension: ".tco",
     model: "TI-Nspire CX",
     version: [4, 5, 5, 79],
     file: "TI-NspireCX-4.5.5.79.tco",
-    url: "https://education.ti.com/download/en/ed-tech/E7EE7A44207B41069B05C45A8149A7F9/2ACBF77660BB4D4B88B541A91D9E8F85/TI-NspireCX-4.5.5.79.tco",
-    page: "https://education.ti.com/software/details/en/E7EE7A44207B41069B05C45A8149A7F9/ti-nspirecx_os",
+    url: "https://education.ti.com/-/media/TI-NspireCX-4.5.5.79.tco",
+    page: "https://education.ti.com/en/software/details/en/E7EE7A44207B41069B05C45A8149A7F9/ti-nspirecx_os.html",
   },
   OsTarget {
     extension: ".tcc",
     model: "TI-Nspire CX CAS",
     version: [4, 5, 5, 79],
     file: "TI-NspireCXCAS-4.5.5.79.tcc",
-    url: "https://education.ti.com/download/en/ed-tech/0607F21D07B14ACB9EE85E57A9C30EDA/78E67A3470ED4AC2B3D5A59028C07BDB/TI-NspireCXCAS-4.5.5.79.tcc",
-    page: "https://education.ti.com/software/details/en/0607F21D07B14ACB9EE85E57A9C30EDA/ti-nspirecxcas_os",
+    url: "https://education.ti.com/-/media/TI-NspireCXCAS-4.5.5.79.tcc",
+    // TI has no page for this one any more (its English page is missing): the file itself.
+    page: "https://education.ti.com/-/media/TI-NspireCXCAS-4.5.5.79.tcc",
   },
   OsTarget {
     extension: ".tco2",
     model: "TI-Nspire CX II",
     version: [6, 4, 0, 74],
     file: "TI-NspireCXII-6.4.0.74.tco2",
-    url: "https://education.ti.com/download/en/ed-tech/2726D6FC251C40648FDEE5AFABED3B95/D9DE6B98F10445EAA47524786C012F0A/TI-NspireCXII-6.4.0.74.tco2",
-    page: "https://education.ti.com/en/software/details/en/2726D6FC251C40648FDEE5AFABED3B95/TI-NspireCXII_OS",
+    url: "https://education.ti.com/-/media/TI-NspireCXII-6.4.0.74.tco2",
+    page: "https://education.ti.com/en/software/details/en/2726D6FC251C40648FDEE5AFABED3B95/TI-NspireCXII_OS.html",
   },
   OsTarget {
     extension: ".tcc2",
     model: "TI-Nspire CX II CAS",
     version: [6, 4, 0, 74],
     file: "TI-NspireCXIICAS-6.4.0.74.tcc2",
-    url: "https://education.ti.com/download/en/ed-tech/8CBC7A5F94D447B39E7C8C7F8178DB28/6BB1D0B0556744EC97489A4D6F3C07A7/TI-NspireCXIICAS-6.4.0.74.tcc2",
-    page: "https://education.ti.com/en/software/details/en/8CBC7A5F94D447B39E7C8C7F8178DB28/TI-NspireCXIICAS_OS",
+    url: "https://education.ti.com/-/media/TI-NspireCXIICAS-6.4.0.74.tcc2",
+    page: "https://education.ti.com/en/software/details/en/8CBC7A5F94D447B39E7C8C7F8178DB28/TI-NspireCXIICAS_OS.html",
   },
 ];
 

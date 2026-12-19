@@ -66,6 +66,7 @@
         </div>
       </div>
     </div>
+    <replace-files/>
   </div>
 </template>
 
@@ -82,6 +83,7 @@ import DriverInstall from '@/components/DriverInstall.vue';
 import DriverRestore from '@/components/DriverRestore.vue';
 import Ti89Panel from '@/components/Ti89Panel.vue';
 import Ti89Files from '@/components/Ti89Files.vue';
+import ReplaceFiles from '@/components/ReplaceFiles.vue';
 
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -96,6 +98,7 @@ function sleep(ms: number) {
     DriverRestore,
     Ti89Panel,
     Ti89Files,
+    ReplaceFiles,
     FileBrowser,
     CalcInfo,
   },

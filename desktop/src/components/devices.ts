@@ -41,7 +41,7 @@ export type FileInfo = { path: string; isDir: boolean; date: number; size: numbe
 
 export type Progress = { remaining: number; total: number };
 
-export type PartialCmd = { action: 'download'; path: [string, number]; dest: string }
+export type PartialCmd = { action: 'download'; path: [string, number]; dest: string; replace: boolean }
     | { action: 'upload'; path: string; src: string }
     | { action: 'uploadOs'; src: string }
     | { action: 'deleteFile'; path: string }
@@ -63,9 +63,9 @@ export type Ti89Entry = { folder: string; name: string; typ: number; size: numbe
 
 export type Device = { name: string; isCxIi: boolean; isTi89?: boolean; isCable?: boolean; ti89Info?: Ti89Info; ti89Progress?: Ti89Progress; needsDrivers: boolean; info?: Info; progress?: Progress; queue?: Cmd[]; running?: boolean; listVersion?: number; error?: string; restarting?: boolean };
 
-async function downloadFile(dev: DevId | string, path: [string, number], dest: string) {
+async function downloadFile(dev: DevId | string, path: [string, number], dest: string, replace: boolean) {
     if (typeof dev === 'string') dev = stringToDev(dev);
-    await invoke('download_file', {...dev, path, dest});
+    await invoke('download_file', {...dev, path, dest, replace});
 }
 
 async function uploadFile(dev: DevId | string, path: string, src: string) {
@@ -124,6 +124,10 @@ async function listAll(dev: DevId | string, path: FileInfo): Promise<FileInfo[]>
     }
 }
 
+// Files a download would replace on this computer: shown by ReplaceFiles.vue, whose answer goes
+// to `reply`. `others` is how many of the download's files are not among them.
+export type ReplaceQuestion = { dir: string; names: string[]; others: number; reply: (replace: boolean) => void };
+
 let queueId = 0;
 
 @Component
@@ -131,6 +135,7 @@ class Devices extends Vue implements GenericDevices {
     devices: Record<string, Device> = {};
     enumerating = false;
     hasEnumerated = false;
+    replaceQuestion: ReplaceQuestion | null = null;
 
     created() {
         this.enumerate().then(() => this.hasEnumerated = true, console.error);
@@ -187,7 +192,7 @@ class Devices extends Vue implements GenericDevices {
             let ok = false;
             try {
                 if (cmd.action === 'download') {
-                    await downloadFile(dev, cmd.path, cmd.dest);
+                    await downloadFile(dev, cmd.path, cmd.dest, cmd.replace);
                 } else if (cmd.action === 'upload') {
                     await uploadFile(dev, cmd.path, cmd.src);
                 } else if (cmd.action === 'uploadOs') {
@@ -363,9 +368,25 @@ class Devices extends Vue implements GenericDevices {
         if (typeof dev !== 'string') dev = devToString(dev);
         const dest = await openDialog({directory: true}) as string | null;
         if (!dest) return;
-        for (const path of files) {
-            this.addToQueue(dev, {action: 'download', path, dest});
-        }
+        const answers = await this.askReplace(dest, files.map(([path]) => path.split('/').pop() as string));
+        files.forEach((path, i) => {
+            if (answers[i] === 'skip') return;
+            this.addToQueue(dev as string, {action: 'download', path, dest, replace: answers[i] === 'replace'});
+        });
+    }
+
+    // Before a download saves files called `names` in the folder `dir`: if some are there already,
+    // ask once whether to replace them. What to do with each: 'new' has nothing in its way. The
+    // backend (src-tauri/src/save.rs) replaces a file only where this says 'replace'.
+    async askReplace(dir: string, names: string[]): Promise<('new' | 'replace' | 'skip')[]> {
+        const exists = await invoke('files_exist', {dir, names}) as boolean[];
+        const there = names.filter((_, i) => exists[i]);
+        if (!there.length) return names.map(() => 'new');
+        const replace = await new Promise<boolean>(reply => {
+            this.replaceQuestion = {dir, names: there, others: names.length - there.length, reply};
+        });
+        this.replaceQuestion = null;
+        return exists.map(e => !e ? 'new' : replace ? 'replace' : 'skip');
     }
 
     async delete(dev: DevId | string, files: FileInfo[]) {
