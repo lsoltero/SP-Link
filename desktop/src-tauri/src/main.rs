@@ -966,8 +966,8 @@ fn app_menu() -> tauri::Menu {
 fn about_text() -> String {
   format!(
     "SP-Link {}\n\n\
-     Connects a TI-Nspire CX or CX II, or a TI-89 Titanium, to this computer: installs and registers StarPilot, \
-     updates the calculator's OS and manages its files.\n\n\
+     Connects a TI-Nspire CX or CX II, a TI-89 Titanium, or an original TI-89 on TI's SilverLink cable \
+     to this computer: installs and registers StarPilot, updates the calculator's OS and manages its files.\n\n\
      Starpath School of Navigation, www.starpath.com\n\
      Based on N-Link by Ben Schattinger.\n\
      Free software under the GNU General Public License, version 3: \
