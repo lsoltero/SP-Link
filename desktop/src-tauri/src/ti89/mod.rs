@@ -810,6 +810,49 @@ pub fn ti89_new_folder<R: Runtime>(
   })
 }
 
+/// Why the folder `name` can't be deleted, going by the calculator's listing: main, a folder
+/// that isn't there, or one with variables in it.
+fn check_folder_empty(list: &[Entry], name: &str) -> Result<(), String> {
+  if name.eq_ignore_ascii_case("main") {
+    return Err("The calculator needs its main folder: it can't be deleted.".into());
+  }
+  if !list.iter().any(|e| e.typ == link::TYPE_FOLDER && e.name == name) {
+    return Err(format!("There is no folder {} on the calculator.", name));
+  }
+  if list.iter().any(|e| e.typ != link::TYPE_FOLDER && e.folder == name) {
+    return Err(format!(
+      "The folder {} isn't empty. Delete its variables first.",
+      name
+    ));
+  }
+  Ok(())
+}
+
+/// Delete a folder, if the calculator's own listing, read now, says it is empty.
+#[tauri::command(async)]
+pub fn ti89_delete_folder<R: Runtime>(
+  bus_number: u8,
+  address: u8,
+  name: String,
+  window: Window<R>,
+) -> Result<(), SerializedError> {
+  let dev = dev_id(bus_number, address);
+  crate::run_io(&window, dev, "ti89_delete_folder", Some(crate::QUICK_TIMEOUT), move || {
+    if let Some(cable) = get_cable(dev) {
+      let mut link = cable.lock().unwrap();
+      greet_if_lost(&mut link)?;
+      check_folder_empty(&link.list()?, &name)?;
+      link.delete_folder(&name)?;
+      return Ok(());
+    }
+    let link = get_link(dev)?;
+    let mut link = link.lock().unwrap();
+    check_folder_empty(&link.list()?, &name)?;
+    link.delete_folder(&name)?;
+    Ok(())
+  })
+}
+
 /// The OS SP-Link installs on a TI-89 Titanium: AMS 3.10 (2005), TI's last.
 const OS_VERSION: &str = "3.10";
 const OS_FILE: &str = "TI89Titanium_OS.89u";
@@ -898,6 +941,28 @@ pub fn ti89_send_os<R: Runtime>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn deletes_only_empty_folders() {
+    let entry = |folder: &str, name: &str, typ| Entry {
+      folder: folder.into(),
+      name: name.into(),
+      typ,
+      size: 0,
+      archived: false,
+      locked: false,
+    };
+    let list = [
+      entry("", "main", link::TYPE_FOLDER),
+      entry("", "full", link::TYPE_FOLDER),
+      entry("full", "x", 0x0C),
+      entry("", "empty", link::TYPE_FOLDER),
+    ];
+    assert!(check_folder_empty(&list, "empty").is_ok());
+    for name in ["main", "full", "gone", "x", ""].iter() {
+      assert!(check_folder_empty(&list, name).is_err(), "{}", name);
+    }
+  }
 
   #[test]
   fn download_names() {

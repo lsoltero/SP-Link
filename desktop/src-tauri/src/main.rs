@@ -1107,6 +1107,7 @@ fn main() {
       ti89::ti89_send,
       ti89::ti89_delete,
       ti89::ti89_new_folder,
+      ti89::ti89_delete_folder,
       ti89::ti89_register,
       ti89::ti89_os_target,
       ti89::ti89_download_os,

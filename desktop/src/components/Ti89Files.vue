@@ -3,6 +3,7 @@
     <div class="flex flex-row items-center border-b px-4 py-2 gap-2 flex-wrap">
       <button class="tool" :disabled="busy" :title="`Send .${family}* files to the folder ${folder}`" @click="sendFiles">Send to {{ folder }}…</button>
       <button class="tool" :disabled="busy" @click="newFolderOpen = !newFolderOpen">New folder</button>
+      <button class="tool" :disabled="busy || !canDeleteFolder" :title="deleteFolderTip" @click="confirmFolder = folder">Delete folder</button>
       <button class="tool" :disabled="busy || !selected.length" title="Save the selected variables on this computer" @click="download">Download{{ selected.length ? ` ${selected.length}` : '' }}</button>
       <button class="tool" :disabled="busy || !selected.length" @click="confirmDelete = true">Delete</button>
       <label class="ml-auto text-sm text-gray-700 flex items-center gap-1"
@@ -24,6 +25,12 @@
       <button class="tool gray" @click="confirmDelete = false">Cancel</button>
     </div>
 
+    <div v-if="confirmFolder" class="flex items-center gap-2 px-4 py-2 border-b bg-red-50">
+      <span class="text-sm">Delete the empty folder {{ confirmFolder }} from the calculator?</span>
+      <button class="tool red" :disabled="busy" @click="removeFolder">Delete</button>
+      <button class="tool gray" @click="confirmFolder = ''">Cancel</button>
+    </div>
+
     <p v-if="message" class="mx-4 mt-2 p-2 rounded bg-red-100 text-red-800 text-sm select-text whitespace-pre-wrap">{{ message }}</p>
     <p v-if="note" class="mx-4 mt-2 p-2 rounded bg-green-100 text-green-900 text-sm select-text">{{ note }}</p>
     <p v-if="busy && !progress" class="mx-4 mt-2 text-sm text-gray-700">{{ busyText }}</p>
@@ -32,7 +39,7 @@
       <ul class="w-40 flex-shrink-0 border-r overflow-auto py-2">
         <li v-for="f in folders" :key="f.name"
             :class="['px-3 py-1 cursor-pointer text-sm', f.name === folder ? 'bg-blue-100 font-bold' : '']"
-            @click="folder = f.name; selected = []">
+            @click="folder = f.name; selected = []; confirmFolder = ''">
           {{ f.name }} <span class="text-gray-500">({{ f.count }})</span>
         </li>
       </ul>
@@ -109,6 +116,7 @@ export default class Ti89Files extends Vue {
   newFolderOpen = false;
   folderName = '';
   confirmDelete = false;
+  confirmFolder = '';
   dropHover = false;
   stops: (() => void)[] = [];
 
@@ -170,6 +178,16 @@ export default class Ti89Files extends Vue {
     return this.entries
         .filter(e => e.typ !== FOLDER && e.folder === this.folder)
         .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Only an empty folder can be deleted, and never main.
+  get canDeleteFolder() {
+    return this.loaded && this.folder !== 'main' && this.folders.some(f => f.name === this.folder && !f.count);
+  }
+
+  get deleteFolderTip() {
+    if (this.folder === 'main') return 'The calculator needs its main folder';
+    return this.canDeleteFolder ? `Delete the empty folder ${this.folder}` : 'Only an empty folder can be deleted: delete its variables first';
   }
 
   typeName(t: number) {
@@ -286,6 +304,15 @@ export default class Ti89Files extends Vue {
       for (const v of vars) {
         await invoke('ti89_delete', {...this.devId, folder: v.folder, name: v.name, typ: v.typ});
       }
+    });
+  }
+
+  async removeFolder() {
+    const name = this.confirmFolder;
+    this.confirmFolder = '';
+    await this.run(`Deleting ${name}…`, async () => {
+      await invoke('ti89_delete_folder', {...this.devId, name});
+      this.folder = 'main';
     });
   }
 

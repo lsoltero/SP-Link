@@ -517,8 +517,6 @@ impl Link {
         return protocol(format!("{:#06x} in a listing", t));
       }
       let e = parse_entry(&b).ok_or_else(|| Error::Protocol("bad listing entry".into()))?;
-      // The calculator also lists a folder with no name (the root above its folders):
-      // nothing can be stored there, so leave it out.
       if !e.name.is_empty() {
         out.push(e);
       }
@@ -608,6 +606,11 @@ impl Link {
     Ok(())
   }
 
+  /// Delete a folder. The calculator refuses one with variables in it (error 0x0011). Needs HOME.
+  pub fn delete_folder(&mut self, folder: &str) -> Result<()> {
+    self.delete_var(folder, "", TYPE_FOLDER)
+  }
+
   /// A new folder: the calculator makes one when a variable is sent into it, so send TiLP's
   /// throwaway expression `a1234567` into it and delete it again (calc_89t.cc new_folder).
   /// Needs HOME.
@@ -684,6 +687,10 @@ fn parse_entry(b: &[u8]) -> Option<Entry> {
       _ => {}
     }
   }
+  // A folder comes as its name and an empty variable name (calc_89t.cc get_dirlist).
+  if e.typ == TYPE_FOLDER {
+    e.name = std::mem::take(&mut e.folder);
+  }
   Some(e)
 }
 
@@ -702,5 +709,20 @@ mod tests {
     let e = super::parse_entry(&b).unwrap();
     assert_eq!((e.folder.as_str(), e.name.as_str(), e.typ, e.size), ("main", "x", 0x0C, 24));
     assert!(super::parse_entry(&b[..5]).is_none());
+  }
+
+  #[test]
+  fn parse_folder_entry() {
+    // As a Titanium sends the folder "main", empty or not: no variable name, type 0x1F.
+    let mut b = vec![4];
+    b.extend_from_slice(b"main\0");
+    b.push(0);
+    b.extend_from_slice(&[0, 4]);
+    b.extend_from_slice(&[0, 0x02, 0, 0, 4, 0xF0, 0x04, 0x00, 0x1F]);
+    b.extend_from_slice(&[0, 0x03, 0, 0, 1, 0]);
+    b.extend_from_slice(&[0, 0x01, 0, 0, 4, 0, 0, 0, 12]);
+    b.extend_from_slice(&[0, 0x41, 0, 0, 1, 0]);
+    let e = super::parse_entry(&b).unwrap();
+    assert_eq!((e.folder.as_str(), e.name.as_str(), e.typ), ("", "main", super::TYPE_FOLDER));
   }
 }

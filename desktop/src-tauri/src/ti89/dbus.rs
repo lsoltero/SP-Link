@@ -986,6 +986,12 @@ impl Link {
     Ok(())
   }
 
+  /// Delete an empty folder. Asked to delete one with variables in it, a TI-89 keeps it, but
+  /// the cable stalls: look first. Needs HOME.
+  pub fn delete_folder(&mut self, folder: &str) -> Result<()> {
+    self.delete_var("", folder, TYPE_FOLDER)
+  }
+
   /// A new folder: the calculator makes one when a variable is sent into it, so send TiLP's
   /// throwaway expression `a1234567` into it and delete it again (calc_9x.cc new_folder, whose
   /// 16 bytes include the 4 in front of a variable's data). Needs HOME.
