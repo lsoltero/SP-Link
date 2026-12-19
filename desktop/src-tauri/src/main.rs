@@ -120,7 +120,7 @@ impl<R: Runtime> Hotplug<GlobalContext> for DeviceMon<R> {
     if let Some((dev, _)) = DEVICES
       .write()
       .unwrap()
-      .remove_entry(&(device.bus_number(), device.address()))
+      .remove_entry(&cmd::dev_key(&device))
     {
       if let Err(msg) = self.window.emit(
         "removeDevice",
@@ -352,7 +352,7 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
         })
       })
       .collect();
-    let keys: Vec<(u8, u8)> = present.iter().map(|d| (d.bus_number(), d.address())).collect();
+    let keys: Vec<(u8, u8)> = present.iter().map(cmd::dev_key).collect();
     failed.retain(|k, _| keys.contains(k));
     first_seen.retain(|k, _| keys.contains(k));
 
@@ -412,7 +412,7 @@ fn poll_devices<R: Runtime>(window: Window<R>) {
     }
 
     for device in present {
-      let key = (device.bus_number(), device.address());
+      let key = cmd::dev_key(&device);
       if DEVICES.read().unwrap().contains_key(&key)
         || failed.get(&key).map_or(false, |(_, at)| at.elapsed() < Duration::from_secs(10))
       {

@@ -16,6 +16,25 @@ pub struct DevId {
   pub address: u8,
 }
 
+/// A device's bus number and address, by which SP-Link's list knows it: for the SilverLink cable
+/// the address plus 128, above any USB address. Resetting the cable (ti89/dbus.rs) can change its
+/// address on the Mac, but libusb goes on reporting the old one, which the next calculator
+/// plugged in can get: it must not take the cable's place in the list (seen 2026-12-19).
+pub fn dev_key(dev: &rusb::Device<GlobalContext>) -> (u8, u8) {
+  let is_cable = dev
+    .device_descriptor()
+    .map_or(false, |d| d.vendor_id() == VID && d.product_id() == crate::ti89::dbus::PID_SILVERLINK);
+  (dev.bus_number(), list_address(dev.address(), is_cable))
+}
+
+fn list_address(address: u8, is_cable: bool) -> u8 {
+  if is_cable {
+    address | 0x80
+  } else {
+    address
+  }
+}
+
 pub fn add_device(dev: Arc<rusb::Device<GlobalContext>>) -> rusb::Result<((u8, u8), Device)> {
   probe_device(dev, true)
 }
@@ -53,8 +72,8 @@ pub fn probe_device(
       if log {
         crate::applog::line(&format!(
           "calculator {}:{} PID {:04x}: can't read it ({}){}",
-          dev.bus_number(),
-          dev.address(),
+          dev_key(&dev).0,
+          dev_key(&dev).1,
           descriptor.product_id(),
           e,
           if needs_drivers { ", needs a driver" } else { ", busy" }
@@ -76,8 +95,8 @@ pub fn probe_device(
       if log && other != rusb::Error::Busy {
         crate::applog::line(&format!(
           "calculator {}:{} PID {:04x}: can't read it ({})",
-          dev.bus_number(),
-          dev.address(),
+          dev_key(&dev).0,
+          dev_key(&dev).1,
           descriptor.product_id(),
           other
         ));
@@ -93,7 +112,7 @@ pub fn probe_device(
   };
 
   Ok((
-    (dev.bus_number(), dev.address()),
+    dev_key(&dev),
     Device {
       name,
       device: dev,
@@ -111,7 +130,7 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
     .drain_filter(|k, _v| {
       devices
         .iter()
-        .all(|d| d.bus_number() != k.0 || d.address() != k.1)
+        .all(|d| dev_key(d) != *k)
     })
     .for_each(|d| {
       crate::applog::line(&format!("calculator {}:{} gone", (d.0).0, (d.0).1));
@@ -130,7 +149,7 @@ pub fn enumerate<R: Runtime>(handle: Window<R>) -> Result<Vec<AddDevice>, Serial
   map.retain(|_, d| !d.needs_drivers);
   let filtered: Vec<_> = devices
     .into_iter()
-    .filter(|d| !map.contains_key(&(d.bus_number(), d.address())))
+    .filter(|d| !map.contains_key(&dev_key(d)))
     .collect();
   Ok(
     filtered
@@ -311,4 +330,16 @@ pub fn plan_drop(paths: Vec<String>) -> Result<DropPlan, SerializedError> {
     }
   }
   Ok(DropPlan { uploads, skipped })
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn cable_has_its_own_addresses() {
+    for a in 1..=127u8 {
+      assert_eq!(super::list_address(a, false), a);
+      assert!(super::list_address(a, true) > 127);
+    }
+    assert_eq!(super::list_address(8, true), 136);
+  }
 }
